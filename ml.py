@@ -5585,6 +5585,9 @@ def predicting_exporting_GCSP_15min(
 	result.to_excel(output_path, index=False, sheet_name="Production_Predictions")
 	return result
 
+# Temporary technical-availability reduction; restore to 1.0 after recovery.
+ROSIORI_AVAILABILITY_FACTOR = 0.5
+
 def predicting_exporting_Rosiori_15min(interval_from, interval_to, limitation_percentage):
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./Rosiori/Solcast/Rosiori_15min.csv')
@@ -5677,6 +5680,8 @@ def predicting_exporting_Rosiori_15min(interval_from, interval_to, limitation_pe
 	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
 	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
 	df["Data_UTC"] = data_utc
+	# Apply once to fresh predictions, after existing outage limits and cleanup.
+	df["Prediction"] = (df["Prediction"] * ROSIORI_AVAILABILITY_FACTOR).round(3)
 	df.to_excel(file_path, index=False)
 	return dataset
 
