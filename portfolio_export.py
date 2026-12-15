@@ -1,11 +1,14 @@
 """Assemble both portfolio downloads from the same timestamp-aligned quarters."""
 from pathlib import Path
+from zipfile import BadZipFile
 
 import numpy as np
 import pandas as pd
 
 import portfolio_intraday as intraday
-from forecast_time import delivery_times, delivery_intervals, utc_strings
+from forecast_time import (
+    QUARTER, baseline_intervals, delivery_times, delivery_intervals, delivery_starts, utc_strings,
+)
 from incuba_intraday import ADREM_TO_INCUBA_SCALE, INCUBA_INTRADAY_RESULTS_PATH
 
 
@@ -70,10 +73,12 @@ def _timestamps(values):
     return pd.DatetimeIndex(parsed)
 
 
-def _series(frame, value_column, label):
+def _series(frame, value_column, label, *, check_intervals=False):
     stamps = _timestamps(frame)
     if stamps.duplicated().any():
         raise ValueError(f"{label} has duplicate forecast timestamps.")
+    if check_intervals:
+        baseline_intervals(frame, stamps, label)
     values = pd.to_numeric(frame[value_column], errors="raise").to_numpy(dtype=float)
     if not np.isfinite(values).all() or (values < 0).any():
         raise ValueError(f"{label} has missing, negative or nonfinite predictions.")
@@ -98,6 +103,32 @@ def _align_baseline(series, targets, weather_path, label):
     if len(missing):
         raise ValueError(f"{label} is missing forecast production for {missing[0]}.")
     return aligned
+
+
+def capture_references(previous=None, now=None):
+    """Keep recent uncorrected rows before a weather refresh replaces the files."""
+    now = pd.Timestamp.now(tz="UTC") if now is None else now.tz_convert("UTC")
+    origin = now.floor("15min")
+    # Keep the current and upcoming origins in case generation crosses a boundary.
+    ends = pd.date_range(origin, periods=3, freq=QUARTER)
+    # Keys use absolute instants, including during the repeated local hour.
+    keys = {end.value for end in ends}
+    saved = {k: v for k, v in (previous or {}).items() if k[1] in keys}
+    sources = {"Adrem"} | {suffix for suffix, _ in CORRECTIONS.values()}
+    for suffix, directory, filename, _ in ASSET_FILES:
+        if suffix not in sources:
+            continue
+        path = intraday.APP_ROOT / directory / f"Results_Production_{filename}_xgb_15min.xlsx"
+        try:
+            written = pd.Timestamp(path.stat().st_mtime_ns, unit="ns", tz="UTC")
+            frame = pd.read_excel(path)
+            series = _series(frame, "Prediction", suffix, check_intervals=True)
+        except (OSError, ValueError, KeyError, BadZipFile):
+            continue
+        for end in ends:
+            if written <= end - QUARTER and end in series.index:
+                saved[path, end.value] = float(series.loc[end])
+    return saved
 
 
 def build_quarter_hourly_portfolio(enabled_corrections):
@@ -125,7 +156,10 @@ def build_quarter_hourly_portfolio(enabled_corrections):
     result = pd.DataFrame(index=targets)
     for suffix, series in baselines.items():
         result[f"Prediction_{suffix}"] = _align_baseline(series, targets, weather_paths[suffix], suffix)
-    before_switch = targets < RENEWABLE_ENERGY_HOLDING_START.tz_localize("Europe/Bucharest")
+    # Join baselines, weather and corrections on their original period ends.
+    # Market dates, intervals and hourly groups refer to the delivery start.
+    starts = delivery_starts(targets)
+    before_switch = starts < RENEWABLE_ENERGY_HOLDING_START.tz_localize("Europe/Bucharest")
     if (~before_switch).any():
         result["Prediction_Renewable_Energy_Holding"] = (
             result["Prediction_Elnet"] * RENEWABLE_ENERGY_HOLDING_SCALE
@@ -155,9 +189,9 @@ def build_quarter_hourly_portfolio(enabled_corrections):
     for suffix in ("Incuba", "Start_Fotovoltaice", "AnaSun", "GCSP"):
         column = f"Prediction_{suffix}"
         result[column] = result.pop(column)
-    result.insert(0, "Data", targets.tz_localize(None))
-    result.insert(1, "Interval", delivery_intervals(targets))
-    result["Data_UTC"] = utc_strings(targets)
+    result.insert(0, "Data", starts.tz_localize(None))
+    result.insert(1, "Interval", delivery_intervals(starts))
+    result["Data_UTC"] = utc_strings(starts)
     result["Lookup"] = result["Data"].dt.strftime("%d.%m.%Y") + result["Interval"].astype(str)
     return result.reset_index(drop=True)
 

@@ -112,8 +112,8 @@ class LegacyWinCCReaderTests(unittest.TestCase):
 
         origin = pd.Timestamp("2026-08-31 11:00", tz="Europe/Bucharest")
         targets = pd.date_range(
-            origin + pd.Timedelta(minutes=15),
-            origin.normalize() + pd.Timedelta(hours=23, minutes=45),
+            origin,
+            origin.normalize() + pd.DateOffset(days=1),
             freq="15min",
             tz="Europe/Bucharest",
         )
@@ -309,8 +309,8 @@ class UlmeniFusionPowerTests(unittest.TestCase):
 
     def test_fusion_samples_drive_ulmeni_correction_including_large_shortfalls(self):
         origin = pd.Timestamp("2026-10-13 12:00", tz="Europe/Bucharest")
-        targets = pd.date_range(origin + pd.Timedelta(minutes=15),
-                                origin.normalize() + pd.Timedelta(hours=23, minutes=45), freq="15min")
+        targets = pd.date_range(origin,
+                                origin.normalize() + pd.DateOffset(days=1), freq="15min")
         weather = pd.DataFrame({"period_end": targets.tz_convert("UTC"), "ghi": 100})
         with patch("power_reading.service._build_scraper") as build:
             readings = []

@@ -31,7 +31,7 @@ ORIGIN = pd.Timestamp("2026-06-01 10:00:00", tz="Europe/Bucharest")
 def weather_for_origin(origin: pd.Timestamp = ORIGIN) -> pd.DataFrame:
     targets = pd.date_range(
         origin,
-        origin.normalize() + pd.Timedelta(hours=23, minutes=45),
+        origin.normalize() + pd.DateOffset(days=1),
         freq="15min",
         tz="Europe/Bucharest",
     )
@@ -108,7 +108,7 @@ class BundleTests(unittest.TestCase):
 
     def test_real_bundle_smoke_prediction(self):
         result = predict_hng_intraday(weather_for_origin(), ORIGIN, 3.25)
-        self.assertEqual(len(result), 55)
+        self.assertEqual(len(result), 56)
         self.assertTrue(np.isfinite(result["Prediction_ID"]).all())
         self.assertTrue((result["Prediction_ID"] >= 0).all())
 
@@ -124,7 +124,7 @@ class BundleTests(unittest.TestCase):
                 weather_path=weather_path,
                 result_path=result_path,
             )
-            self.assertEqual(len(result), 55)
+            self.assertEqual(len(result), 56)
             self.assertTrue((result["Last_Productie"] == 0.8125).all())
             self.assertNotIn("Last_Power_MW", result.columns)
             self.assertTrue(result_path.is_file())
@@ -134,12 +134,12 @@ class BundleTests(unittest.TestCase):
 
 
 class FeatureConstructionTests(unittest.TestCase):
-    def test_ten_o_clock_origin_generates_55_same_day_targets(self):
+    def test_ten_o_clock_origin_generates_56_same_day_targets(self):
         targets, features = build_hng_intraday_features(weather_for_origin(), ORIGIN)
-        self.assertEqual(len(targets), 55)
+        self.assertEqual(len(targets), 56)
         self.assertEqual(targets[0], pd.Timestamp("2026-06-01 10:15", tz="Europe/Bucharest"))
-        self.assertEqual(targets[-1], pd.Timestamp("2026-06-01 23:45", tz="Europe/Bucharest"))
-        self.assertTrue((targets.date == ORIGIN.date()).all())
+        self.assertEqual(targets[-1], pd.Timestamp("2026-06-02 00:00", tz="Europe/Bucharest"))
+        self.assertTrue(((targets - pd.Timedelta(minutes=15)).date == ORIGIN.date()).all())
         self.assertEqual(tuple(features.columns), HNG_DAM_FEATURES)
         self.assertNotIn("Last_Productie", features.columns)
 
@@ -147,9 +147,9 @@ class FeatureConstructionTests(unittest.TestCase):
             weather_for_origin(), ORIGIN, 3.25, bundle=fake_bundle()
         )
         self.assertEqual(result["Forecast_horizon_minutes"].iloc[0], 15)
-        self.assertEqual(result["Forecast_horizon_minutes"].iloc[-1], 825)
+        self.assertEqual(result["Forecast_horizon_minutes"].iloc[-1], 840)
         np.testing.assert_array_equal(
-            np.diff(result["Forecast_horizon_minutes"].to_numpy()), np.full(54, 15)
+            np.diff(result["Forecast_horizon_minutes"].to_numpy()), np.full(55, 15)
         )
 
     def test_weather_is_matched_to_each_target_timestamp(self):
@@ -160,12 +160,20 @@ class FeatureConstructionTests(unittest.TestCase):
         self.assertEqual(features["Temperatura"].iloc[0], first_weather["air_temp"])
         self.assertEqual(features["Radiatie"].iloc[0], first_weather["ghi"])
 
-    def test_2345_origin_returns_normal_empty_result(self):
+    def test_direct_model_uses_the_completed_weather_period_for_reference(self):
+        weather = weather_for_origin()
+        weather.loc[0, "ghi"] = 0
+        result = predict_hng_intraday(weather, ORIGIN, 0.0, bundle=fake_bundle())
+        self.assertEqual(result.Reference_DAM_Prediction.iloc[0], 0)
+        self.assertGreater(result.Prediction_DAM.iloc[0], 0)
+        self.assertEqual(result.Prediction_ID.iloc[0], result.Prediction_DAM.iloc[0])
+
+    def test_after_last_delivery_started_returns_normal_empty_result(self):
         origin = pd.Timestamp("2026-06-01 23:45", tz="Europe/Bucharest")
-        targets, features = build_hng_intraday_features(pd.DataFrame(), origin)
+        targets, features = build_hng_intraday_features(pd.DataFrame(), origin, target_start=origin + pd.Timedelta(minutes=1))
         self.assertEqual(len(targets), 0)
         self.assertTrue(features.empty)
-        self.assertTrue(predict_hng_intraday(pd.DataFrame(), origin, 0.0, bundle=fake_bundle()).empty)
+        self.assertTrue(predict_hng_intraday(pd.DataFrame(), origin, 0.0, target_start=origin + pd.Timedelta(minutes=1), bundle=fake_bundle()).empty)
 
     def test_missing_target_weather_fails_clearly(self):
         weather = weather_for_origin().iloc[:-1]
@@ -328,8 +336,8 @@ class PredictionConstraintTests(unittest.TestCase):
             def predict(self, features):
                 values = np.full(len(features), 2.0)
                 values[0] = 4.0
-                if len(values) > 1:
-                    values[1] = -2.0
+                if len(values) > 2:
+                    values[2] = -2.0
                 return values
 
         bundle = replace(fake_bundle(model=SequenceModel()), plant_max_output=1.75)

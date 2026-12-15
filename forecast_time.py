@@ -1,8 +1,10 @@
 """Delivery-time identity shared by forecast generation, correction and export."""
+import numpy as np
 import pandas as pd
 
 LOCAL_TIMEZONE = "Europe/Bucharest"
 UTC_COLUMN = "Data_UTC"
+QUARTER = pd.Timedelta(minutes=15)
 
 
 def utc_strings(values):
@@ -47,7 +49,75 @@ def round_delivery(timestamp, method):
 
 
 def local_day_end(timestamp):
-    return (timestamp.normalize() + pd.DateOffset(days=1)) - pd.Timedelta(minutes=15)
+    """End of the final quarter of the delivery day, including on DST days."""
+    return timestamp.normalize() + pd.DateOffset(days=1)
+
+
+def delivery_starts(period_ends):
+    """Convert Solcast ends to physical starts once, at the portfolio boundary."""
+    ends = pd.DatetimeIndex(period_ends).tz_convert("UTC")
+    return (ends - QUARTER).tz_convert(LOCAL_TIMEZONE)
+
+
+def correction_ends(origin, target_start=None):
+    """Internal forecasts use ends. Never correct a delivery already in progress."""
+    first_start = origin
+    if target_start is not None:
+        first_start = max(origin, round_delivery(target_start, "ceil"))
+    return pd.date_range(first_start + QUARTER, local_day_end(origin), freq=QUARTER)
+
+
+def baseline_intervals(frame, ends, label):
+    """Accept the model clock or an explicit UTC-backed sequential market clock."""
+    intervals = pd.to_numeric(frame["Interval"], errors="coerce").to_numpy(dtype=float)
+    clock = ends.hour * 4 + ends.minute // 15 + 1
+    if not (np.array_equal(intervals, clock) or
+            (UTC_COLUMN in frame and np.array_equal(intervals, delivery_intervals(ends)))):
+        raise ValueError(f"{label} Interval values do not match their timestamps.")
+    return intervals.astype(int)
+
+
+def correction_baseline(frame, origin, targets, *, scale, cap, label, saved_reference=None):
+    """Validate one completed quarter and all eligible future ends on the same scale."""
+    missing = sorted({"Data", "Interval", "Prediction"} - set(frame))
+    if missing:
+        raise ValueError(f"{label} is missing columns: " + ", ".join(missing))
+    dates = pd.to_datetime(frame["Data"], errors="coerce", format="mixed")
+    if dates.isna().any():
+        raise ValueError(f"{label} contains invalid Data timestamps.")
+    if dates.dt.tz is not None:
+        dates = dates.dt.tz_convert(LOCAL_TIMEZONE).dt.tz_localize(None)
+    # Limit legacy fold inference to the relevant day, including the midnight end.
+    day = dates.between(origin.normalize().tz_localize(None), local_day_end(origin).tz_localize(None))
+    selected = frame.loc[day].copy()
+    selected.index = delivery_times(selected)
+    needed = targets.insert(0, origin)
+    selected = selected.loc[selected.index.isin(needed)]
+    if selected.index.has_duplicates:
+        raise ValueError(f"{label} has duplicate rows for the same interval.")
+    use_saved = origin not in selected.index
+    if use_saved and saved_reference is None:
+        raise ValueError(f"{label} is missing the completed quarter ending {origin}.")
+    expected = targets if use_saved else needed
+    selected = selected.reindex(expected)
+    absent = selected["Data"].isna()
+    if absent.any():
+        raise ValueError(f"{label} is missing {absent.sum()} required intervals, "
+                         f"starting at {expected[absent][0]}.")
+    intervals = baseline_intervals(selected, expected, label)
+    values = pd.to_numeric(selected["Prediction"], errors="coerce").to_numpy(dtype=float)
+    if use_saved:
+        values = np.insert(values, 0, saved_reference)
+    if not np.isfinite(values).all() or (values < 0).any():
+        raise ValueError(f"{label} contains negative, NaN or infinite predictions.")
+    if not np.isfinite(scale) or scale < 0:
+        raise ValueError(f"{label} scale must be finite and non-negative.")
+    values = values * scale
+    if cap is not None:
+        values = np.minimum(values, cap)
+    baseline = pd.DataFrame({"Interval": intervals if use_saved else intervals[1:],
+                             "Prediction_DAM": values[1:]}, index=targets)
+    return float(values[0]), baseline
 
 
 def delivery_intervals(stamps, minutes=15):

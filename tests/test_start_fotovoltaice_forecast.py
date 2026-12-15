@@ -39,7 +39,7 @@ class StartFotovoltaiceForecastTests(unittest.TestCase):
                 origin = pd.Timestamp(origin_utc).tz_convert("Europe/Bucharest")
                 times = pd.date_range(
                     origin.normalize(), origin.normalize() + pd.DateOffset(days=1),
-                    freq="15min", inclusive="left",
+                    freq="15min", inclusive="right",
                 )
                 data = pd.DataFrame({
                     "period_end": utc_strings(times), "air_temp": 20.0,

@@ -1,14 +1,16 @@
-# Bug report · AdremTrading exports delivery quarters one interval late
+# AdremTrading forecast quarter alignment
 
-**Status as of 15 December 2026** — Reproduced in the app before the trading
-workbook reads the export. Production code and live workbooks are unchanged.
-The earlier recommendation to adjust the workbook lookup is withdrawn.
+**Fixed locally on 15 December 2026.** The app converts weather period ends
+to delivery starts at portfolio export. Meter corrections compare the
+completed quarter with its own forecast. Trained features and the trading
+workbook remain unchanged. Regenerate both downloads after deployment.
+Existing exports and database history retain their original labels.
 
 ## Which side introduces the offset?
 
-AdremTrading passes the end of the weather period to a start-based market
+AdremTrading passed the end of the weather period to a start-based market
 interval calculation. The trading workbook requests the correct Bucharest
-delivery quarter during the day, but that key contains the previous quarter's
+delivery quarter during the day, but that key contained the previous quarter's
 forecast. The P&L reader then keeps the uploaded interval.
 All 21,216 metered-member rows match the same-quarter uploaded intraday
 forecast adjusted for availability within 0.00005 MW. Of 6,386 comparisons
@@ -23,8 +25,8 @@ workbook establishes the consumer convention. Later workbooks were unavailable.
 active generators, replacing trained models with a predictor that returns
 distinct energy markers. The shared export produced 24 columns including
 the two derived sites. The marker ending at 12:15 Bucharest kept model
-feature 50 and appeared under market quarter 50. It belongs to 12:00–12:15,
-market quarter 49. No desk lookup or database participated in this test.
+feature 50. It previously appeared under quarter 50. The fixed workbook
+round trip puts it under quarter 49 for 12:00–12:15.
 
 The hourly download groups by the hour of the exported timestamp. It used
 the endpoints 12:00 through 12:45 for the noon hour. Using delivery starts
@@ -32,12 +34,19 @@ instead included the endpoints 12:15 through 13:00. In the synthetic
 Necaluxan example this changed the noon total from 0.210 to 0.360 MWh.
 All individual prediction values were identical in both runs.
 
-**Recommended boundary.** Keep internal end-labelled weather, features
-and predictions aligned. Derive a separate delivery-start timestamp once
-in the shared portfolio export, before deriving dates, UTC identities,
-sequential intervals, lookup keys and hourly groups. Subtract 15 elapsed
-minutes in UTC. Apply delivery-date rules using the start. Do not shift
-the workbook again. Separately verify its same-date lookup at midnight.
+The export joins forecasts and corrections by end time. It subtracts 15
+elapsed minutes in UTC once, then computes the Bucharest delivery date,
+UTC identity, interval, lookup key and hourly group. The trace checks year
+rollover and both clock changes. The downstream workbook's same-date lookup
+across the CET/Bucharest midnight boundary remains a separate check.
+
+An offline replay used the 22 trained generators, cached weather and the
+14 archived meter totals for the quarter ending 4 December at 13:45
+Bucharest. Constant-power samples reproduced each total for the reader.
+At 13:45:52 the first eligible delivery began at 14:00. All corrected
+values matched their exported starts. The portfolio had 24 columns, 673
+quarters and 168 complete hours. UTC keys were unique. This checks timing
+without reconstructing the exact forecasts seen by the desk.
 
 ## What reproduced
 
@@ -84,14 +93,14 @@ A center difference can also reflect outages, asymmetric shading and gaps.
 1. [Solcast](https://www.solcast.com/blog/evaluating-accuracy-satellite-irradiance)
    labels period averages by their end. AdremTrading preserves that timestamp
    in [ml.py](../../ml.py) and [portfolio_export.py](../../portfolio_export.py).
-   The exported lookup uses the Bucharest date and sequential interval of
-   that timestamp. Preserve the trained model's input clock.
+   The old lookup used the date and interval of the end. The fixed lookup
+   uses the start while preserving the model clock.
 2. The local 24 November ID Trade workbook, sheet Trades, uses the same date
    and CET quarter plus four in all 1,728 intraday links to Forecast_15min.
    Example C47/D47 gives quarter 45 at 11:00 CET. I47 and CT47 select key
    49 (12:00 Bucharest), then multiply MWh by four for MW. The delivery
-   ends at 12:15 Bucharest. The app currently exports its energy at key
-   **50** instead of **49**.
+   ends at 12:15 Bucharest. The app previously assigned key **50**.
+   The corrected export assigns **49**.
 3. The webus guards worktree already separates the two clocks in
    `Forecast_functions.py:107–115`. Derive the delivery start by subtracting
    15 minutes from the source end in UTC. [source_key](mapping.py) traces
@@ -102,15 +111,16 @@ A center difference can also reflect outages, asymmetric shading and gaps.
    positive intraday cells match at plus four. The repository file cannot
    authenticate the final intraday versions for those days.
 
-AdremTrading's own additive correction uses the first future forecast as
-the reference for the preceding completed meter interval
-(`portfolio_intraday.py:342–345,468`, `incuba_intraday.py:161,272`).
-The trace exercised all 14 configured corrections. At a noon origin the
-Necaluxan meter and corresponding noon-end forecast both held 0.050 MWh,
-but the correction used the 12:15-end forecast of 0.100 MWh, producing
-a spurious −0.050 MWh residual. Use the same completed interval for the
-reference and the meter, then select eligible targets separately. If a
-forecast covering the measured interval is unavailable, skip that correction.
+At noon the Necaluxan meter and noon-end forecast both held 0.050 MWh.
+Comparing with the 12:15-end forecast of 0.100 MWh created a false
+−0.050 MWh residual. The trace now verifies zero residual across all 14
+correction paths when forecast and meter agree.
+
+A refresh keeps prior forecasts for matching quarter ends in the session
+if the source file predates delivery. If no matching reference exists,
+the app warns and keeps the uncorrected forecast for that site. Only
+deliveries that have yet to start are eligible, including the final quarter
+ending at the following midnight.
 The bmflow ratio correction analyzed below operates downstream.
 
 ## The meter series changes on 4 December
@@ -155,7 +165,7 @@ the forecast earlier and recomputing the correction, the additional ratio
 step still increases later first- and second-hour errors by 8.6% and 11.4%.
 No clear evidence supports adding the ratio to open-hour decisions.
 
-## Independent check and next decision
+## Accuracy limits and independent check
 
 Use only paired baseline versions captured before the cutoff, at most
 24 hours old at delivery end, with eight or more measured sites. Across
@@ -166,7 +176,7 @@ and period. It rules out assuming a universal gain from relabelling.
 
 The desk tables retain final forecasts and readings. Later workbook edits
 and reading arrival times are unknown. All intervals here are exploratory
-paired-day resamples with 10,000 draws, seed 20261215. For a live decision,
+paired-day resamples with 10,000 draws, seed 20261215. For further statistical corrections,
 capture the source end, booked start, issue time, first meter receipt and
 fallback source. Compare unchanged, converted, and converted-plus-ratio
 forecasts on identical open quarters for at least 20 fresh days. Require
@@ -178,7 +188,7 @@ a positive paired-day lower skill bound, at least 5% MAE gain and no worse
 Run `python -B scripts/quarter_timing/trace_export.py` from the repository root
 with app dependencies installed. This diagnostic uses a temporary directory
 and in-memory downloads. It needs no database, weather API or desk workbook.
-Its assertions describe the current bug and the proposed conversion.
+Its assertions verify the corrected export and meter reference.
 
 Run in this directory with Python, pandas, NumPy and openpyxl. The private
 snapshots and per-quarter diagnostics are ignored. `bmflow.py` and

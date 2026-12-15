@@ -23,8 +23,8 @@ ORIGIN = pd.Timestamp("2026-06-01 10:00", tz="Europe/Bucharest")
 
 def adrem_forecast_for_origin(origin=ORIGIN, prediction=0.14):
     targets = pd.date_range(
-        origin + pd.Timedelta(minutes=15),
-        origin.normalize() + pd.Timedelta(hours=23, minutes=45),
+        origin,
+        origin.normalize() + pd.DateOffset(days=1),
         freq="15min",
         tz="Europe/Bucharest",
     )
@@ -41,7 +41,7 @@ def adrem_forecast_for_origin(origin=ORIGIN, prediction=0.14):
 def weather_for_origin(origin=ORIGIN, ghi=100.0):
     targets = pd.date_range(
         origin + pd.Timedelta(minutes=15),
-        origin.normalize() + pd.Timedelta(hours=23, minutes=45),
+        origin.normalize() + pd.DateOffset(days=1),
         freq="15min",
         tz="Europe/Bucharest",
     )
@@ -97,12 +97,12 @@ class IncubaPredictionTests(unittest.TestCase):
         result = predict_incuba_intraday(
             adrem_forecast_for_origin(), weather_for_origin(), ORIGIN, 0.2
         )
-        self.assertEqual(len(result), 55)
+        self.assertEqual(len(result), 56)
         self.assertEqual(result["Data"].iloc[0], pd.Timestamp("2026-06-01 10:15"))
-        self.assertEqual(result["Data"].iloc[-1], pd.Timestamp("2026-06-01 23:45"))
-        self.assertTrue((result["Data"].dt.date == ORIGIN.date()).all())
+        self.assertEqual(result["Data"].iloc[-1], pd.Timestamp("2026-06-02 00:00"))
+        self.assertTrue(((result["Data"] - pd.Timedelta(minutes=15)).dt.date == ORIGIN.date()).all())
         self.assertEqual(result["Forecast_horizon_minutes"].iloc[0], 15)
-        self.assertEqual(result["Forecast_horizon_minutes"].iloc[-1], 825)
+        self.assertEqual(result["Forecast_horizon_minutes"].iloc[-1], 840)
 
     def test_actual_residual_is_strong_first_and_decays(self):
         result = predict_incuba_intraday(
@@ -125,8 +125,8 @@ class IncubaPredictionTests(unittest.TestCase):
             0.2,
             target_start=ORIGIN + pd.Timedelta(minutes=29),
         )
-        self.assertEqual(result["Data"].iloc[0], pd.Timestamp("2026-06-01 10:30"))
-        self.assertEqual(result["Forecast_horizon_minutes"].iloc[0], 30)
+        self.assertEqual(result["Data"].iloc[0], pd.Timestamp("2026-06-01 10:45"))
+        self.assertEqual(result["Forecast_horizon_minutes"].iloc[0], 45)
 
     def test_dark_targets_are_zero_and_predictions_are_capped(self):
         weather = weather_for_origin()
@@ -143,7 +143,7 @@ class IncubaPredictionTests(unittest.TestCase):
         )
 
     def test_missing_baseline_or_weather_interval_fails_clearly(self):
-        adrem = adrem_forecast_for_origin().iloc[1:].copy()
+        adrem = adrem_forecast_for_origin().drop(index=1).copy()
         with self.assertRaisesRegex(IncubaIntradayInputError, "missing 1 required intervals"):
             predict_incuba_intraday(adrem, weather_for_origin(), ORIGIN, 0.2)
 
@@ -239,7 +239,7 @@ class IncubaProductionTests(unittest.TestCase):
             )
 
             self.assertTrue(result_path.is_file())
-            self.assertEqual(len(result), 55)
+            self.assertEqual(len(result), 56)
             self.assertEqual(pd.read_excel(result_path).columns.tolist(), result.columns.tolist())
 
 

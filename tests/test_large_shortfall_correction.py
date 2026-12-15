@@ -14,13 +14,14 @@ from power_reading.service import PowerReading
 
 
 ORIGIN = pd.Timestamp('2026-10-05 15:45', tz='Europe/Bucharest')
-TARGETS = pd.date_range(ORIGIN + pd.Timedelta(minutes=15), ORIGIN.normalize() + pd.Timedelta(hours=23, minutes=45), freq='15min')
+TARGETS = pd.date_range(ORIGIN + pd.Timedelta(minutes=15), ORIGIN.normalize() + pd.DateOffset(days=1), freq='15min')
 WEATHER = pd.DataFrame({'period_end': TARGETS.tz_convert('UTC'), 'ghi': 400.0})
 
 
 def baseline(value):
-    return pd.DataFrame({'Data': TARGETS.tz_localize(None),
-                         'Interval': TARGETS.hour * 4 + TARGETS.minute // 15 + 1,
+    times = TARGETS.insert(0, ORIGIN)
+    return pd.DataFrame({'Data': times.tz_localize(None),
+                         'Interval': times.hour * 4 + times.minute // 15 + 1,
                          'Prediction': value})
 
 
@@ -33,10 +34,10 @@ class LargeShortfallCorrectionTests(unittest.TestCase):
         for config, predictions, actual in cases:
             with self.subTest(asset=config.asset_key):
                 frame = baseline(0.0)
-                frame.loc[:4, 'Prediction'] = predictions
+                frame.loc[:5, 'Prediction'] = [predictions[0], *predictions]
                 result = portfolio.predict_portfolio_intraday(config, frame, WEATHER, ORIGIN, actual)
                 weights = np.exp(-np.log(2) * np.arange(len(TARGETS)) * 15 / 120)
-                expected = np.maximum(frame.Prediction + weights * (actual - predictions[0]), 0)
+                expected = np.maximum(frame.Prediction.iloc[1:].to_numpy() + weights * (actual - predictions[0]), 0)
                 np.testing.assert_allclose(result.Prediction_ID, np.round(expected, 3))
                 self.assertEqual(result.Prediction_ID.iloc[0], np.round(actual, 3))
                 self.assertEqual(result.Correction_weight.iloc[0], 1)

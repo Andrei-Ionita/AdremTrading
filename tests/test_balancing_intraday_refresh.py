@@ -122,6 +122,8 @@ class IntradayRefreshTests(unittest.TestCase):
             )
 
         self.assertEqual(result["Prediction_GCSP"].tolist(), [0.25, 0.2])
+        self.assertEqual(result["Interval"].tolist(), [41, 42])
+        self.assertEqual(result["Lookup"].tolist(), ["10.09.202641", "10.09.202642"])
         self.assertLess(
             result.columns.get_loc("Prediction_GCSP"),
             result.columns.get_loc("Lookup"),

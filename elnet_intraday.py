@@ -8,6 +8,8 @@ import joblib
 import numpy as np
 import pandas as pd
 
+from forecast_time import correction_ends, round_delivery, utc_strings
+
 
 APP_ROOT = Path(__file__).resolve().parent
 ELNET_DAM_MODEL_PATH = APP_ROOT / "Elnet" / "rs_xgb_elnet_prod_15min_0826.pkl"
@@ -200,21 +202,16 @@ def build_elnet_intraday_features(
     forecast_origin: pd.Timestamp,
     feature_columns: tuple[str, ...] = ELNET_DAM_FEATURES,
     target_start: pd.Timestamp | None = None,
+    *,
+    include_reference: bool = False,
 ) -> tuple[pd.DatetimeIndex, pd.DataFrame]:
     origin = _local_timestamp(forecast_origin)
-    if origin != origin.floor("15min"):
+    if origin != round_delivery(origin, "floor"):
         raise ElnetIntradayInputError("Forecast_origin must be on a 15-minute boundary.")
 
-    day_end = origin.normalize() + pd.Timedelta(hours=23, minutes=45)
-    first_target = origin + pd.Timedelta(minutes=15)
-    if target_start is not None:
-        first_target = max(first_target, _local_timestamp(target_start).ceil("15min"))
-    targets = pd.date_range(
-        start=first_target,
-        end=day_end,
-        freq="15min",
-        tz=ELNET_TIMEZONE,
-    )
+    targets = correction_ends(origin, _local_timestamp(target_start) if target_start is not None else None)
+    if include_reference and len(targets):
+        targets = targets.insert(0, origin)
     if len(targets) == 0:
         return targets, pd.DataFrame(columns=list(feature_columns), index=targets)
 
@@ -235,6 +232,7 @@ def predict_elnet_intraday(
         forecast_origin,
         active_bundle.feature_columns,
         target_start,
+        include_reference=True,
     )
     if features.empty:
         return _empty_result()
@@ -260,6 +258,8 @@ def predict_elnet_intraday(
         raise ElnetIntradayInputError("Last_Productie cannot be negative.")
 
     reference_prediction = float(dam_predictions[0])
+    targets, features = targets[1:], features.iloc[1:]
+    dam_predictions, dark_targets = dam_predictions[1:], dark_targets[1:]
     residual = actual_energy - reference_prediction
     forecast_horizons = ((targets - origin) / pd.Timedelta(minutes=1)).astype(int)
     correction_weights = CORRECTION_INITIAL_WEIGHT * np.exp(
@@ -282,6 +282,8 @@ def predict_elnet_intraday(
             "Correction": np.round(corrections, 3),
             "Prediction_ID": np.round(predictions, 3),
             "Forecast_origin": origin.tz_localize(None),
+            "Data_UTC": utc_strings(targets),
+            "Forecast_origin_UTC": origin.tz_convert("UTC").isoformat(),
             "Last_Productie": actual_energy,
             "Reference_DAM_Prediction": round(reference_prediction, 3),
             "Actual_minus_DAM": round(residual, 3),
@@ -298,6 +300,7 @@ def run_elnet_intraday_forecast(
     readings_getter: Callable | None = None,
     latest_reading_getter: Callable | None = None,
     model_path: str | Path | None = None,
+    saved_references: dict | None = None,
     weather_path: str | Path = ELNET_WEATHER_PATH,
     result_path: str | Path = ELNET_INTRADAY_RESULTS_PATH,
     dam_forecast_path: str | Path = ELNET_DAM_RESULTS_PATH,
@@ -317,7 +320,7 @@ def run_elnet_intraday_forecast(
         )
         try:
             return run_portfolio_intraday_forecast(
-                config, now=now, readings_getter=readings_getter,
+                config, now=now, readings_getter=readings_getter, saved_references=saved_references,
                 latest_reading_getter=latest_reading_getter,
             )
         except PortfolioIntradayError as exc:
@@ -434,7 +437,7 @@ def _local_timestamp(value) -> pd.Timestamp:
 
 
 def _latest_completed_origin(current_time: pd.Timestamp) -> pd.Timestamp:
-    return current_time.floor("15min")
+    return round_delivery(current_time, "floor")
 
 
 def _finite_number(value, label: str) -> float:
@@ -456,6 +459,8 @@ def _empty_result() -> pd.DataFrame:
             "Correction",
             "Prediction_ID",
             "Forecast_origin",
+            "Data_UTC",
+            "Forecast_origin_UTC",
             "Last_Productie",
             "Reference_DAM_Prediction",
             "Actual_minus_DAM",

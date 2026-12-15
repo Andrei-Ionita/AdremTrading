@@ -504,24 +504,25 @@ def create_excel_file_with_all_forecasts_15min(
 	return df_all
 
 
-def refresh_intraday_corrections(refreshers=None):
+def refresh_intraday_corrections(refreshers=None, *, saved_references=None):
+	from functools import partial
 	use_portal_groups = refreshers is None
 	if use_portal_groups:
 		refreshers = (
-			("astro", "Astro", lambda: run_portfolio_intraday_forecast(ASTRO_INTRADAY_CONFIG), PortfolioIntradayError),
-			("imperial", "Imperial", lambda: run_portfolio_intraday_forecast(IMPERIAL_INTRADAY_CONFIG), PortfolioIntradayError),
-			("mm_mv", "MM&MV", lambda: run_portfolio_intraday_forecast(MM_MV_INTRADAY_CONFIG), PortfolioIntradayError),
+			("astro", "Astro", partial(run_portfolio_intraday_forecast, ASTRO_INTRADAY_CONFIG), PortfolioIntradayError),
+			("imperial", "Imperial", partial(run_portfolio_intraday_forecast, IMPERIAL_INTRADAY_CONFIG), PortfolioIntradayError),
+			("mm_mv", "MM&MV", partial(run_portfolio_intraday_forecast, MM_MV_INTRADAY_CONFIG), PortfolioIntradayError),
 			("elnet", "Elnet", run_elnet_intraday_forecast, ElnetIntradayError),
 			("horeco", "Horeco", run_horeco_intraday_forecast, HorecoIntradayError),
 			("hng", "HNG", run_hng_intraday_forecast, HNGIntradayError),
 			("incuba", "Incuba", run_incuba_intraday_forecast, IncubaIntradayError),
-			("anto", "Anto", lambda: run_portfolio_intraday_forecast(ANTO_INTRADAY_CONFIG), PortfolioIntradayError),
-			("ferma", "Ferma Frumusica", lambda: run_portfolio_intraday_forecast(FERMA_INTRADAY_CONFIG), PortfolioIntradayError),
-			("necaluxan", "Necaluxan", lambda: run_portfolio_intraday_forecast(NECALUXAN_INTRADAY_CONFIG), PortfolioIntradayError),
-			("ulmeni", "Solar Energy Ulmeni", lambda: run_portfolio_intraday_forecast(ULMENI_INTRADAY_CONFIG), PortfolioIntradayError),
-			("start_fotovoltaice", "Start Fotovoltaice", lambda: run_portfolio_intraday_forecast(START_FOTOVOLTAICE_INTRADAY_CONFIG), PortfolioIntradayError),
-			("anasun", "AnaSun", lambda: run_portfolio_intraday_forecast(ANASUN_INTRADAY_CONFIG), PortfolioIntradayError),
-			("renewable_energy_holding", "Renewable Energy Holding", lambda: run_portfolio_intraday_forecast(RENEWABLE_ENERGY_HOLDING_INTRADAY_CONFIG), PortfolioIntradayError),
+			("anto", "Anto", partial(run_portfolio_intraday_forecast, ANTO_INTRADAY_CONFIG), PortfolioIntradayError),
+			("ferma", "Ferma Frumusica", partial(run_portfolio_intraday_forecast, FERMA_INTRADAY_CONFIG), PortfolioIntradayError),
+			("necaluxan", "Necaluxan", partial(run_portfolio_intraday_forecast, NECALUXAN_INTRADAY_CONFIG), PortfolioIntradayError),
+			("ulmeni", "Solar Energy Ulmeni", partial(run_portfolio_intraday_forecast, ULMENI_INTRADAY_CONFIG), PortfolioIntradayError),
+			("start_fotovoltaice", "Start Fotovoltaice", partial(run_portfolio_intraday_forecast, START_FOTOVOLTAICE_INTRADAY_CONFIG), PortfolioIntradayError),
+			("anasun", "AnaSun", partial(run_portfolio_intraday_forecast, ANASUN_INTRADAY_CONFIG), PortfolioIntradayError),
+			("renewable_energy_holding", "Renewable Energy Holding", partial(run_portfolio_intraday_forecast, RENEWABLE_ENERGY_HOLDING_INTRADAY_CONFIG), PortfolioIntradayError),
 		)
 	available = {key: False for key, _, _, _ in refreshers}
 	results = {}
@@ -531,7 +532,7 @@ def refresh_intraday_corrections(refreshers=None):
 		outcomes = []
 		for key, display_name, runner, expected_error in group:
 			try:
-				result = runner()
+				result = runner(saved_references=saved_references) if use_portal_groups and saved_references else runner()
 			except expected_error as exc:
 				outcomes.append((key, display_name, None, str(exc)))
 			else:
@@ -580,6 +581,9 @@ def render_balancing_market_intraday_page():
 	with col1:
 		# Forecasting the entire Intraday Portfolio at once
 		if forecast_requested:
+			from portfolio_export import capture_references
+			st.session_state["dam_references"] = capture_references(st.session_state.get("dam_references"))
+			st.caption("Site tables show weather period ends in Bucharest time. Portfolio downloads use delivery starts.")
 			# Forecasting Astro
 			# Updating the indisponibility, if any
 			result_Astro = render_indisponibility_db_Astro()
@@ -1000,7 +1004,9 @@ def render_balancing_market_intraday_page():
 			st.dataframe(predicting_exporting_GCSP_15min(1, 24, 0))
 
 			# Refresh corrections after every DAM file is ready so the export uses the newest readings.
-			intraday_available, correction_results, correction_errors = refresh_intraday_corrections()
+			intraday_available, correction_results, correction_errors = refresh_intraday_corrections(
+				saved_references=st.session_state.get("dam_references")
+			)
 			for correction_result in correction_results.values():
 				st.dataframe(correction_result)
 			for display_name, error in correction_errors.items():
@@ -1025,7 +1031,9 @@ def render_balancing_market_intraday_page():
 
 	with col2:
 		if export_requested:
-			intraday_available, _, correction_errors = refresh_intraday_corrections()
+			intraday_available, _, correction_errors = refresh_intraday_corrections(
+				saved_references=st.session_state.get("dam_references")
+			)
 			for display_name, error in correction_errors.items():
 				st.warning(f"{display_name} correction skipped; DAM retained: {error}")
 			quarter_hourly = create_excel_file_with_all_forecasts_15min(

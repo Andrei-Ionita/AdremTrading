@@ -5,7 +5,7 @@ from typing import Callable
 
 import numpy as np
 import pandas as pd
-from forecast_time import delivery_times, local_day_end, round_delivery, utc_strings
+from forecast_time import correction_baseline, correction_ends, round_delivery, utc_strings
 
 
 APP_ROOT = Path(__file__).resolve().parent
@@ -139,18 +139,23 @@ def predict_incuba_intraday(
     last_interval_energy_mwh: float,
     *,
     target_start: pd.Timestamp | None = None,
+    saved_reference: float | None = None,
 ) -> pd.DataFrame:
     origin = _local_timestamp(forecast_origin)
     if origin != round_delivery(origin, "floor"):
         raise IncubaIntradayInputError("Forecast_origin must be on a 15-minute boundary.")
 
-    targets, baseline = _derived_incuba_baseline(
-        adrem_forecast,
-        origin,
-        target_start=target_start,
-    )
-    if baseline.empty:
+    targets = correction_ends(origin, _local_timestamp(target_start) if target_start is not None else None)
+    if targets.empty:
         return _empty_result()
+
+    try:
+        reference_prediction, baseline = correction_baseline(
+            adrem_forecast, origin, targets, scale=ADREM_TO_INCUBA_SCALE, cap=INCUBA_MAX_INTERVAL_ENERGY_MWH,
+            label="Adrem forecast", saved_reference=saved_reference,
+        )
+    except ValueError as exc:
+        raise IncubaIntradayInputError(str(exc)) from exc
 
     radiation = _target_radiation(weather_data, targets)
     actual_energy = _finite_number(last_interval_energy_mwh, "Last_Productie")
@@ -158,7 +163,6 @@ def predict_incuba_intraday(
         raise IncubaIntradayInputError("Last_Productie cannot be negative.")
 
     dam_predictions = baseline["Prediction_DAM"].to_numpy(dtype=float)
-    reference_prediction = float(dam_predictions[0])
     residual = actual_energy - reference_prediction
     forecast_horizons = ((targets - origin) / pd.Timedelta(minutes=1)).astype(int)
     correction_weights = CORRECTION_INITIAL_WEIGHT * np.exp(
@@ -203,6 +207,7 @@ def predict_incuba_intraday(
 
 def run_incuba_intraday_forecast(
     *,
+    saved_references: dict | None = None,
     now: pd.Timestamp | None = None,
     readings_getter: Callable | None = None,
     latest_reading_getter: Callable | None = None,
@@ -245,6 +250,7 @@ def run_incuba_intraday_forecast(
         forecast_origin,
         last_interval_energy_mwh,
         target_start=run_time,
+        saved_reference=(saved_references or {}).get((adrem_file, forecast_origin.value)),
     )
     output_file = Path(result_path)
     output_file.parent.mkdir(parents=True, exist_ok=True)
@@ -253,81 +259,6 @@ def run_incuba_intraday_forecast(
     except Exception as exc:
         raise IncubaIntradayError(f"Could not write the Incuba intraday forecast: {exc}") from exc
     return result
-
-
-def _derived_incuba_baseline(
-    adrem_forecast: pd.DataFrame,
-    origin: pd.Timestamp,
-    *,
-    target_start: pd.Timestamp | None,
-) -> tuple[pd.DatetimeIndex, pd.DataFrame]:
-    required = {"Data", "Interval", "Prediction"}
-    missing_columns = sorted(required - set(adrem_forecast.columns))
-    if missing_columns:
-        raise IncubaIntradayInputError(
-            "Adrem forecast is missing columns: " + ", ".join(missing_columns)
-        )
-
-    day_end = local_day_end(origin)
-    first_target = origin + pd.Timedelta(minutes=15)
-    if target_start is not None:
-        first_target = max(first_target, round_delivery(_local_timestamp(target_start), "ceil"))
-    targets = pd.date_range(first_target, day_end, freq="15min", tz=INCUBA_TIMEZONE)
-    if len(targets) == 0:
-        return targets, pd.DataFrame(columns=["Interval", "Prediction_DAM"], index=targets)
-
-    forecast = adrem_forecast.copy()
-    dates = pd.to_datetime(forecast["Data"], errors="coerce", format="mixed")
-    if dates.isna().any():
-        raise IncubaIntradayInputError("Adrem forecast contains invalid Data timestamps.")
-    if dates.dt.tz is not None:
-        dates = dates.dt.tz_convert(INCUBA_TIMEZONE)
-    forecast = forecast.loc[dates.dt.date == origin.date()].copy()
-    try:
-        forecast["Target_timestamp"] = delivery_times(forecast)
-    except ValueError as exc:
-        raise IncubaIntradayInputError(f"Adrem forecast: {exc}") from exc
-    forecast = forecast[forecast["Target_timestamp"].isin(targets)].copy()
-    duplicate_targets = forecast["Target_timestamp"].duplicated(keep=False)
-    if duplicate_targets.any():
-        duplicate = forecast.loc[duplicate_targets, "Target_timestamp"].iloc[0]
-        raise IncubaIntradayInputError(
-            f"Adrem forecast has duplicate rows for {duplicate}."
-        )
-
-    forecast["_present"] = True
-    forecast = forecast.set_index("Target_timestamp").reindex(targets)
-    missing_rows = forecast.index[forecast["_present"].isna()]
-    if len(missing_rows):
-        preview = ", ".join(str(timestamp) for timestamp in missing_rows[:4])
-        suffix = "..." if len(missing_rows) > 4 else ""
-        raise IncubaIntradayInputError(
-            f"Adrem forecast is missing {len(missing_rows)} required intervals: {preview}{suffix}"
-        )
-
-    intervals = pd.to_numeric(forecast["Interval"], errors="coerce")
-    predictions = pd.to_numeric(forecast["Prediction"], errors="coerce")
-    if not np.isfinite(intervals.to_numpy(dtype=float)).all():
-        raise IncubaIntradayInputError("Adrem forecast contains an invalid Interval value.")
-    if not np.isfinite(predictions.to_numpy(dtype=float)).all():
-        raise IncubaIntradayInputError("Adrem forecast contains NaN or infinite predictions.")
-    if (predictions < 0).any():
-        raise IncubaIntradayInputError("Adrem forecast contains negative predictions.")
-
-    expected_intervals = targets.hour * 4 + targets.minute // 15 + 1
-    if not np.array_equal(intervals.to_numpy(dtype=int), expected_intervals):
-        raise IncubaIntradayInputError(
-            "Adrem forecast Interval values do not match their target timestamps."
-        )
-
-    baseline = pd.DataFrame(index=targets)
-    baseline["Interval"] = expected_intervals
-    baseline["Prediction_DAM"] = np.clip(
-        predictions.to_numpy(dtype=float) * ADREM_TO_INCUBA_SCALE,
-        0,
-        INCUBA_MAX_INTERVAL_ENERGY_MWH,
-    )
-    return targets, baseline
 
 
 def _target_radiation(weather_data: pd.DataFrame, targets: pd.DatetimeIndex) -> np.ndarray:

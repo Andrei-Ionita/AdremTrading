@@ -12,8 +12,8 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import ml
 import portfolio_intraday as intraday
-from forecast_time import delivery_intervals, delivery_times, utc_strings
-from incuba_intraday import predict_incuba_intraday
+from forecast_time import delivery_times, utc_strings
+from incuba_intraday import ADREM_TO_INCUBA_SCALE, predict_incuba_intraday
 from portfolio_export import (ASSET_FILES, CORRECTIONS, aggregate_hourly_portfolio,
                               build_quarter_hourly_portfolio, write_portfolio_excel)
 
@@ -37,29 +37,21 @@ def round_trip(frame):
     return pd.read_excel(buffer)
 
 
-def as_delivery_starts(frame):
-    # Counterfactual only. Never write these labels to a live forecast.
-    starts = delivery_times(frame).tz_convert("UTC") - pd.Timedelta(minutes=15)
-    local = starts.tz_convert("Europe/Bucharest")
-    return frame.assign(Data=local.tz_localize(None), Data_UTC=utc_strings(starts),
-                        Interval=delivery_intervals(local),
-                        Lookup=local.strftime("%d.%m.%Y") + delivery_intervals(local).astype(str))
-
-
 def check_day_boundaries():
     for day, expected in [("2026-03-29", 92), ("2026-10-25", 100), ("2026-12-31", 96)]:
         midnight = pd.Timestamp(day, tz="Europe/Bucharest")
         ends = pd.date_range(midnight, midnight + pd.DateOffset(days=1),
                              freq="15min", inclusive="right")
         frame = pd.DataFrame(dict(Data=ends.tz_localize(None), Data_UTC=utc_strings(ends),
-                                  Prediction_Test=np.arange(1, expected+1)))
-        starts = as_delivery_starts(frame)
+                                  Prediction=np.arange(1, expected+1)))
+        with patch("pandas.read_excel", return_value=frame):
+            starts = build_quarter_hourly_portfolio({})
         assert starts.Data.dt.date.eq(midnight.date()).all()
         assert starts.Interval.tolist() == list(range(1, expected + 1))
         assert starts.Lookup.is_unique and starts.Data_UTC.is_unique
         hourly = aggregate_hourly_portfolio(starts)
         assert len(hourly) == expected // 4
-        assert hourly.Prediction_Test.sum() == frame.Prediction_Test.sum()
+        assert hourly.Prediction_Astro.sum() == frame.Prediction.sum()
     print("Checked midnight, year rollover and both DST transitions")
 
 
@@ -81,36 +73,36 @@ def trace():
         assert delivery_times(output).equals(ends), suffix
 
     q = build_quarter_hourly_portfolio({})
-    fixed = as_delivery_starts(q)
     check_day_boundaries()
     cols = list(q.filter(like="Prediction_"))
     assert len(cols) == len(ASSET_FILES) + 2
-    for frame, expected in [(q, 50), (fixed, 49)]:
-        quarters = round_trip(frame)
-        noon = quarters[quarters.Lookup.astype(str) == f"15.12.2026{expected}"]
-        assert len(noon) == 1
-        assert np.isclose(noon.Prediction_Necaluxan.item(), .100)
-        assert (noon[cols].iloc[0] > quarters[cols].iloc[48]).all()
-        hourly = round_trip(aggregate_hourly_portfolio(frame))
-        value = hourly.loc[hourly.Interval == 13, "Prediction_Necaluxan"].item()
-        assert np.isclose(value, .210 if expected == 50 else .360)
-        print(f"12:15 end -> Q{expected}, noon hour {value:.3f} MWh for Necaluxan")
-    np.testing.assert_array_equal(q[cols], fixed[cols])
+    quarters = round_trip(q)
+    noon = quarters[quarters.Lookup.astype(str) == "15.12.202649"]
+    assert len(noon) == 1
+    assert np.isclose(noon.Prediction_Necaluxan.item(), .100)
+    assert (noon[cols].iloc[0] > quarters[cols].iloc[48]).all()
+    hourly = round_trip(aggregate_hourly_portfolio(q))
+    value = hourly.loc[hourly.Interval == 13, "Prediction_Necaluxan"].item()
+    assert np.isclose(value, .360)
+    print(f"12:15 end -> feature 50 -> Q49, noon hour {value:.3f} MWh for Necaluxan")
 
     origin = day + pd.Timedelta(hours=12)
-    baseline = pd.DataFrame(dict(Data=q.Data, Data_UTC=q.Data_UTC, Interval=q.Interval,
-                                 Prediction=q.Prediction_Necaluxan))
+    baseline = pd.read_excel("Necaluxan/Results_Production_Necaluxan_xgb_15min.xlsx")
     configs = {c.asset_key: c for c in vars(intraday).values()
                if isinstance(c, intraday.PortfolioIntradayConfig)}
     for site in CORRECTIONS:
         if site == "incuba":
-            result = predict_incuba_intraday(baseline, weather, origin, .05)
+            scale = ADREM_TO_INCUBA_SCALE
+            result = predict_incuba_intraday(baseline, weather, origin, .05 * scale)
         else:
             config = configs["ferma_frumusica" if site == "ferma" else site]
-            result = intraday.predict_portfolio_intraday(config, baseline, weather, origin, .05)
+            scale = config.baseline_scale
+            result = intraday.predict_portfolio_intraday(config, baseline, weather, origin, .05 * scale)
         first = result.iloc[0]
         assert first.Data == pd.Timestamp("2026-12-15 12:15"), site
-        assert first.Reference_DAM_Prediction == first.Prediction_DAM, site
+        assert first.Reference_DAM_Prediction == round(.05 * scale, 3), site
+        assert first.Prediction_DAM == np.round(.10 * scale, 3), site
+        assert first.Actual_minus_DAM == 0 and first.Prediction_ID == first.Prediction_DAM, site
         if site == "necaluxan":
             print(f"12:00 meter .050, reference {first.Reference_DAM_Prediction:.3f}, "
                   f"residual {first.Actual_minus_DAM:.3f} MWh")

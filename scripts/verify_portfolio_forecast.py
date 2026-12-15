@@ -20,7 +20,9 @@ if str(APP_ROOT) not in sys.path:
     sys.path.insert(0, str(APP_ROOT))
 
 
-def verify(*, refresh_weather=False, output_dir=None):
+def verify(*, refresh_weather=False, output_dir=None, as_of=None, readings_getter=None):
+    if as_of is not None and (refresh_weather or readings_getter is None):
+        raise ValueError("Offline replay requires cached weather and supplied readings.")
     import ml
     import portfolio_intraday as intraday
     from forecast_time import delivery_times
@@ -40,16 +42,15 @@ def verify(*, refresh_weather=False, output_dir=None):
                 if not refresh_weather:
                     shutil.copy2(root / directory / "Solcast" / f"{location}_15min.csv",
                                  target / "Solcast" / f"{location}_15min.csv")
-                for model in (root / directory).glob("*.pkl"):
-                    shutil.copy2(model, target / model.name)
             os.chdir(stage)
             for suffix, directory, filename, _ in ASSET_FILES:
                 loaded_models = []
                 original_load = ml.joblib.load
                 def load_model(path, *args, **kwargs):
-                    model_path = Path(path)
-                    loaded_models.append({'file': str(model_path), 'sha256': hashlib.sha256(model_path.read_bytes()).hexdigest()})
-                    return original_load(path, *args, **kwargs)
+                    # Read only the active model. Keep all generated files in the stage.
+                    model_path = root / path
+                    loaded_models.append({'file': str(Path(path)), 'sha256': hashlib.sha256(model_path.read_bytes()).hexdigest()})
+                    return original_load(model_path, *args, **kwargs)
                 with contextlib.redirect_stdout(io.StringIO()), patch.object(ml.joblib, 'load', side_effect=load_model):
                     if refresh_weather:
                         getattr(ml, f"fetching_{filename}_data_15min")()
@@ -62,7 +63,7 @@ def verify(*, refresh_weather=False, output_dir=None):
                 report["baselines"].append({"asset": suffix, "rows": len(frame),
                     "first": str(stamps.min()), "last": str(stamps.max()), "models": loaded_models})
 
-            now = pd.Timestamp.now(tz="Europe/Bucharest")
+            now = pd.Timestamp.now(tz="Europe/Bucharest") if as_of is None else as_of.tz_convert("Europe/Bucharest")
             report['checked_at'] = now.isoformat()
             flags = {}
             staged_corrections = {}
@@ -71,7 +72,7 @@ def verify(*, refresh_weather=False, output_dir=None):
                 staged_corrections[asset] = (suffix, result_path)
                 try:
                     if asset == "incuba":
-                        origin, energy = get_latest_incuba_forecast_origin(now=now)
+                        origin, energy = get_latest_incuba_forecast_origin(now=now, readings_getter=readings_getter)
                         result = predict_incuba_intraday(
                             pd.read_excel(stage / "Adrem/Results_Production_Adrem_xgb_15min.xlsx"),
                             pd.read_csv(stage / "Adrem/Solcast/Apold_15min.csv"), origin, energy, target_start=now)
@@ -81,7 +82,7 @@ def verify(*, refresh_weather=False, output_dir=None):
                         config = replace(config, dam_results_path=stage / config.dam_results_path.relative_to(root),
                                          weather_path=stage / config.weather_path.relative_to(root),
                                          intraday_results_path=result_path)
-                        result = intraday.run_portfolio_intraday_forecast(config, now=now)
+                        result = intraday.run_portfolio_intraday_forecast(config, now=now, readings_getter=readings_getter)
                     result_path.parent.mkdir(parents=True, exist_ok=True)
                     result.to_excel(result_path, index=False)
                     flags[asset] = not result.empty
@@ -99,6 +100,8 @@ def verify(*, refresh_weather=False, output_dir=None):
                         "corrected_first_mwh": float(result.Prediction_ID.iloc[0]),
                         "weight": float(result.Correction_weight.iloc[0])})
                 except Exception as exc:
+                    if readings_getter is not None:
+                        raise
                     # Do not print portal/DB exception text, which may contain secrets.
                     message = str(exc).lower()
                     category = "missing_samples" if "no " in message and "power samples" in message else (
@@ -119,7 +122,18 @@ def verify(*, refresh_weather=False, output_dir=None):
 
             with patch.dict(CORRECTIONS, staged_corrections):
                 quarters = build_quarter_hourly_portfolio(flags)
-            required = pd.date_range(now.tz_convert('UTC').floor('15min') + pd.Timedelta(minutes=15),
+            delivery_index = delivery_times(quarters).tz_convert("UTC")
+            for asset, (suffix, path) in staged_corrections.items():
+                if not flags[asset]:
+                    continue
+                corrected = pd.read_excel(path)
+                starts = delivery_times(corrected).tz_convert("UTC") - pd.Timedelta(minutes=15)
+                assert starts.min() == now.tz_convert("UTC").ceil("15min")
+                assert starts.max() + pd.Timedelta(minutes=15) == now.normalize() + pd.DateOffset(days=1)
+                positions = delivery_index.get_indexer(starts)
+                assert (positions >= 0).all(), asset
+                np.testing.assert_allclose(quarters[f"Prediction_{suffix}"].iloc[positions], corrected.Prediction_ID)
+            required = pd.date_range(now.tz_convert('UTC').ceil('15min'),
                                      (now.normalize() + pd.DateOffset(days=2)).tz_convert('UTC') - pd.Timedelta(minutes=15),
                                      freq='15min')
             assert required.isin(delivery_times(quarters).tz_convert('UTC')).all(), 'Incomplete delivery horizon'

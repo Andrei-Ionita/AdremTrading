@@ -1,5 +1,7 @@
+import os
 import tempfile
 import unittest
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from unittest.mock import patch
@@ -12,21 +14,72 @@ import elnet_intraday
 import horeco_intraday
 import hng_intraday
 import incuba_intraday
+from portfolio_export import capture_references
 from power_reading.service import PowerReading
 
 
 ORIGIN = pd.Timestamp('2026-09-28 12:30', tz='Europe/Bucharest')
-TARGETS = pd.date_range(ORIGIN + pd.Timedelta(minutes=15), ORIGIN.normalize() + pd.Timedelta(hours=23, minutes=45), freq='15min')
+TARGETS = pd.date_range(ORIGIN + pd.Timedelta(minutes=15), ORIGIN.normalize() + pd.DateOffset(days=1), freq='15min')
 WEATHER = pd.DataFrame({'period_end': TARGETS.tz_convert('UTC'), 'ghi': 100})
 
 
 def baseline(value):
-    return pd.DataFrame({'Data': TARGETS.tz_localize(None),
-                         'Interval': TARGETS.hour * 4 + TARGETS.minute // 15 + 1,
+    times = TARGETS.insert(0, ORIGIN)
+    return pd.DataFrame({'Data': times.tz_localize(None),
+                         'Interval': times.hour * 4 + times.minute // 15 + 1,
                          'Prediction': value})
 
 
 class LiveAssetCorrectionTests(unittest.TestCase):
+    def test_delayed_run_compares_meter_to_completed_quarter_only(self):
+        frame = baseline(0.1)
+        frame.loc[0, 'Prediction'] = 0.05
+        frame.loc[1, 'Prediction'] = 0.19  # Already underway, ineligible for correction.
+        now = ORIGIN + pd.Timedelta(minutes=3)
+        cases = [(partial(portfolio.predict_portfolio_intraday, config), config.baseline_scale,
+                  portfolio.PortfolioIntradayInputError)
+                 for config in vars(portfolio).values() if isinstance(config, portfolio.PortfolioIntradayConfig)]
+        cases.append((incuba_intraday.predict_incuba_intraday, incuba_intraday.ADREM_TO_INCUBA_SCALE,
+                      incuba_intraday.IncubaIntradayInputError))
+        for predict, scale, error in cases:
+            with self.subTest(predict=predict):
+                result = predict(frame, WEATHER, ORIGIN, 0.08, target_start=now)
+                first = result.iloc[0]
+                self.assertEqual(first.Data, pd.Timestamp('2026-09-28 13:00'))
+                self.assertEqual(first.Reference_DAM_Prediction, round(0.05 * scale, 3))
+                expected = 0.1 * scale + (0.08 - 0.05 * scale) * 2 ** (-15 / 120)
+                self.assertAlmostEqual(first.Prediction_ID, round(expected, 3))
+                with self.assertRaisesRegex(error, 'completed quarter'):
+                    predict(frame.iloc[1:], WEATHER, ORIGIN, 0.08, target_start=now)
+
+    def test_refresh_preserves_only_matching_pre_delivery_forecasts(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(portfolio, 'APP_ROOT', Path(temp)):
+            config = replace(portfolio.ASTRO_INTRADAY_CONFIG,
+                             dam_results_path=Path(temp) / 'Astro/Results_Production_Astro_xgb_15min.xlsx',
+                             weather_path=Path(temp) / 'weather.csv',
+                             intraday_results_path=Path(temp) / 'intraday.xlsx')
+            path = config.dam_results_path
+            path.parent.mkdir()
+            baseline(0.05).to_excel(path, index=False)
+            written = (ORIGIN - pd.Timedelta(hours=1)).timestamp()
+            os.utime(path, (written, written))
+            saved = capture_references(now=ORIGIN)
+            baseline(0.1).iloc[1:].to_excel(path, index=False)
+            WEATHER.to_csv(config.weather_path, index=False)
+            readings = [PowerReading('astro', stamp.isoformat(), 0.32, None, None, 'test')
+                        for stamp in pd.date_range(ORIGIN - pd.Timedelta(minutes=15), ORIGIN, freq='5min')]
+            result = portfolio.run_portfolio_intraday_forecast(
+                config, now=ORIGIN, readings_getter=lambda *args, **kwargs: readings, saved_references=saved,
+            )
+            self.assertEqual(result.Reference_DAM_Prediction.iloc[0], 0.05)
+            self.assertEqual(result.Prediction_ID.iloc[0], 0.13)
+            baseline(0.2).to_excel(path, index=False)
+            os.utime(path, (ORIGIN.timestamp(), ORIGIN.timestamp()))
+            self.assertNotIn((path, ORIGIN.value), capture_references(now=ORIGIN))
+            path.write_bytes(b'broken workbook')
+            self.assertEqual(capture_references(saved, now=ORIGIN), saved)
+            self.assertEqual(capture_references(saved, now=ORIGIN + pd.Timedelta(hours=1)), {})
+
     def test_all_correction_runners_use_generated_forecasts_without_loading_models(self):
         special_runners = {
             'elnet': elnet_intraday.run_elnet_intraday_forecast,

@@ -53,8 +53,8 @@ class PortalIntervalParserTests(unittest.TestCase):
     def test_adc_blend_drives_a_decaying_portfolio_correction(self):
         origin = pd.Timestamp("2026-08-30 10:00", tz="Europe/Bucharest")
         targets = pd.date_range(
-            origin + pd.Timedelta(minutes=15),
-            origin.normalize() + pd.Timedelta(hours=23, minutes=45),
+            origin,
+            origin.normalize() + pd.DateOffset(days=1),
             freq="15min",
             tz="Europe/Bucharest",
         )

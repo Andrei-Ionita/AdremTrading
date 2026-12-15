@@ -14,7 +14,7 @@ from portfolio_export import ASSET_FILES, aggregate_hourly_portfolio, build_quar
 class RosioriForecastTests(unittest.TestCase):
     def test_reduction_is_once_and_preserves_outage_limits_and_exports(self):
         weather = pd.DataFrame({
-            "period_end": pd.date_range("2026-12-09 10:00", periods=4, freq="15min", tz="UTC"),
+            "period_end": pd.date_range("2026-12-09 10:15", periods=4, freq="15min", tz="UTC"),
             "air_temp": 10, "cloud_opacity": 20, "ghi": 200,
             "dewpoint_temp": 5, "relative_humidity": 70,
         })

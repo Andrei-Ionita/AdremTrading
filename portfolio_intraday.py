@@ -6,7 +6,7 @@ from typing import Callable
 
 import numpy as np
 import pandas as pd
-from forecast_time import delivery_intervals, delivery_times, local_day_end, round_delivery, utc_strings
+from forecast_time import correction_baseline, correction_ends, round_delivery, utc_strings
 
 
 APP_ROOT = Path(__file__).resolve().parent
@@ -318,6 +318,7 @@ def predict_portfolio_intraday(
     last_interval_energy_mwh: float,
     *,
     target_start: pd.Timestamp | None = None,
+    saved_reference: float | None = None,
 ) -> pd.DataFrame:
     origin = _local_timestamp(forecast_origin)
     if origin != round_delivery(origin, "floor"):
@@ -325,14 +326,17 @@ def predict_portfolio_intraday(
             "Forecast_origin must be on a 15-minute boundary."
         )
 
-    targets, baseline = _remaining_dam_baseline(
-        config,
-        dam_forecast,
-        origin,
-        target_start=target_start,
-    )
-    if baseline.empty:
+    targets = correction_ends(origin, _local_timestamp(target_start) if target_start is not None else None)
+    if targets.empty:
         return _empty_result()
+
+    try:
+        reference_prediction, baseline = correction_baseline(
+            dam_forecast, origin, targets, scale=config.baseline_scale, cap=config.max_interval_energy_mwh,
+            label=f"{config.display_name} DAM forecast", saved_reference=saved_reference,
+        )
+    except ValueError as exc:
+        raise PortfolioIntradayInputError(str(exc)) from exc
 
     radiation = _target_radiation(config, weather_data, targets)
     actual_energy = _finite_number(last_interval_energy_mwh, "Last_Productie")
@@ -340,7 +344,6 @@ def predict_portfolio_intraday(
         raise PortfolioIntradayInputError("Last_Productie cannot be negative.")
 
     dam_predictions = baseline["Prediction_DAM"].to_numpy(dtype=float)
-    reference_prediction = float(dam_predictions[0])
     residual = actual_energy - reference_prediction
     forecast_horizons = ((targets - origin) / pd.Timedelta(minutes=1)).astype(int)
     correction_weights = _correction_weights(forecast_horizons)
@@ -390,6 +393,7 @@ def _correction_weights(
 def run_portfolio_intraday_forecast(
     config: PortfolioIntradayConfig,
     *,
+    saved_references: dict | None = None,
     now: pd.Timestamp | None = None,
     readings_getter: Callable | None = None,
     latest_reading_getter: Callable | None = None,
@@ -434,6 +438,7 @@ def run_portfolio_intraday_forecast(
         forecast_origin,
         last_interval_energy_mwh,
         target_start=run_time,
+        saved_reference=(saved_references or {}).get((config.dam_results_path, forecast_origin.value)),
     )
     config.intraday_results_path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -447,103 +452,6 @@ def run_portfolio_intraday_forecast(
             f"Could not write the {config.display_name} intraday forecast: {exc}"
         ) from exc
     return result
-
-
-def _remaining_dam_baseline(
-    config: PortfolioIntradayConfig,
-    dam_forecast: pd.DataFrame,
-    origin: pd.Timestamp,
-    *,
-    target_start: pd.Timestamp | None,
-) -> tuple[pd.DatetimeIndex, pd.DataFrame]:
-    required = {"Data", "Interval", "Prediction"}
-    missing_columns = sorted(required - set(dam_forecast.columns))
-    if missing_columns:
-        raise PortfolioIntradayInputError(
-            f"{config.display_name} DAM forecast is missing columns: "
-            + ", ".join(missing_columns)
-        )
-
-    day_end = local_day_end(origin)
-    first_target = origin + pd.Timedelta(minutes=15)
-    if target_start is not None:
-        first_target = max(first_target, round_delivery(_local_timestamp(target_start), "ceil"))
-    targets = pd.date_range(first_target, day_end, freq="15min", tz=LOCAL_TIMEZONE)
-    if len(targets) == 0:
-        return targets, pd.DataFrame(columns=["Interval", "Prediction_DAM"], index=targets)
-
-    forecast = dam_forecast.copy()
-    # A future clock change must not invalidate today's usable baseline.
-    dates = pd.to_datetime(forecast["Data"], errors="coerce", format="mixed")
-    if dates.isna().any():
-        raise PortfolioIntradayInputError(f"{config.display_name} DAM forecast contains invalid Data timestamps.")
-    if dates.dt.tz is not None:
-        dates = dates.dt.tz_convert(LOCAL_TIMEZONE)
-    forecast = forecast.loc[dates.dt.date == origin.date()].copy()
-    try:
-        forecast["Target_timestamp"] = delivery_times(forecast)
-    except ValueError as exc:
-        raise PortfolioIntradayInputError(f"{config.display_name} DAM forecast: {exc}") from exc
-    forecast = forecast[forecast["Target_timestamp"].isin(targets)].copy()
-    duplicate_targets = forecast["Target_timestamp"].duplicated(keep=False)
-    if duplicate_targets.any():
-        duplicate = forecast.loc[duplicate_targets, "Target_timestamp"].iloc[0]
-        raise PortfolioIntradayInputError(
-            f"{config.display_name} DAM forecast has duplicate rows for {duplicate}."
-        )
-
-    forecast["_present"] = True
-    forecast = forecast.set_index("Target_timestamp").reindex(targets)
-    missing_rows = forecast.index[forecast["_present"].isna()]
-    if len(missing_rows):
-        preview = ", ".join(str(timestamp) for timestamp in missing_rows[:4])
-        suffix = "..." if len(missing_rows) > 4 else ""
-        raise PortfolioIntradayInputError(
-            f"{config.display_name} DAM forecast is missing {len(missing_rows)} required "
-            f"intervals: {preview}{suffix}"
-        )
-
-    intervals = pd.to_numeric(forecast["Interval"], errors="coerce")
-    predictions = pd.to_numeric(forecast["Prediction"], errors="coerce")
-    if not np.isfinite(intervals.to_numpy(dtype=float)).all():
-        raise PortfolioIntradayInputError(
-            f"{config.display_name} DAM forecast contains an invalid Interval value."
-        )
-    if not np.isfinite(predictions.to_numpy(dtype=float)).all():
-        raise PortfolioIntradayInputError(
-            f"{config.display_name} DAM forecast contains NaN or infinite predictions."
-        )
-    if (predictions < 0).any():
-        raise PortfolioIntradayInputError(
-            f"{config.display_name} DAM forecast contains negative predictions."
-        )
-
-    expected_intervals = targets.hour * 4 + targets.minute // 15 + 1
-    # New baselines can use sequential market numbering; legacy files use the clock.
-    market_intervals = delivery_intervals(targets)
-    interval_values = intervals.to_numpy(dtype=float)
-    if "Data_UTC" in forecast and np.array_equal(interval_values, market_intervals):
-        expected_intervals = market_intervals
-    if not np.array_equal(interval_values, expected_intervals):
-        raise PortfolioIntradayInputError(
-            f"{config.display_name} DAM Interval values do not match their timestamps."
-        )
-
-    if not np.isfinite(config.baseline_scale) or config.baseline_scale < 0:
-        raise PortfolioIntradayInputError(
-            f"{config.display_name} baseline scale must be finite and non-negative."
-        )
-
-    baseline = pd.DataFrame(index=targets)
-    baseline["Interval"] = expected_intervals
-    scaled_predictions = predictions.to_numpy(dtype=float) * config.baseline_scale
-    if config.max_interval_energy_mwh is not None:
-        scaled_predictions = np.minimum(
-            scaled_predictions,
-            config.max_interval_energy_mwh,
-        )
-    baseline["Prediction_DAM"] = scaled_predictions
-    return targets, baseline
 
 
 def _target_radiation(

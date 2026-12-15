@@ -41,8 +41,8 @@ CONFIG = PortfolioIntradayConfig(
 
 def dam_forecast(origin=ORIGIN, prediction=1.0):
     targets = pd.date_range(
-        origin + pd.Timedelta(minutes=15),
-        origin.normalize() + pd.Timedelta(hours=23, minutes=45),
+        origin,
+        origin.normalize() + pd.DateOffset(days=1),
         freq="15min",
         tz="Europe/Bucharest",
     )
@@ -59,7 +59,7 @@ def dam_forecast(origin=ORIGIN, prediction=1.0):
 def weather_for_origin(origin=ORIGIN, ghi=100.0):
     targets = pd.date_range(
         origin + pd.Timedelta(minutes=15),
-        origin.normalize() + pd.Timedelta(hours=23, minutes=45),
+        origin.normalize() + pd.DateOffset(days=1),
         freq="15min",
         tz="Europe/Bucharest",
     )
@@ -138,7 +138,7 @@ class PortfolioConfigurationTests(unittest.TestCase):
 class PortfolioPredictionTests(unittest.TestCase):
     def test_sequential_dst_intervals_require_matching_utc_identity_and_numbering(self):
         origin = pd.Timestamp("2026-10-25 12:00", tz="Europe/Bucharest")
-        targets = pd.date_range(origin + pd.Timedelta(minutes=15), local_day_end(origin), freq="15min")
+        targets = pd.date_range(origin, local_day_end(origin), freq="15min")
         frame = pd.DataFrame({
             "Data": targets.tz_localize(None), "Data_UTC": utc_strings(targets),
             "Interval": delivery_intervals(targets), "Prediction": 0.1,
@@ -172,7 +172,7 @@ class PortfolioPredictionTests(unittest.TestCase):
         self.assertEqual(result["Prediction_DAM"].iloc[0], 0.1)
         self.assertEqual(result["Actual_minus_DAM"].iloc[0], 0.0)
 
-    def test_ten_o_clock_origin_generates_55_same_day_targets(self):
+    def test_ten_o_clock_origin_generates_56_same_day_targets(self):
         result = predict_portfolio_intraday(
             CONFIG,
             dam_forecast(),
@@ -180,10 +180,10 @@ class PortfolioPredictionTests(unittest.TestCase):
             ORIGIN,
             1.4,
         )
-        self.assertEqual(len(result), 55)
+        self.assertEqual(len(result), 56)
         self.assertEqual(result["Data"].iloc[0], pd.Timestamp("2026-06-01 10:15"))
-        self.assertEqual(result["Data"].iloc[-1], pd.Timestamp("2026-06-01 23:45"))
-        self.assertTrue((result["Data"].dt.date == ORIGIN.date()).all())
+        self.assertEqual(result["Data"].iloc[-1], pd.Timestamp("2026-06-02 00:00"))
+        self.assertTrue(((result["Data"] - pd.Timedelta(minutes=15)).dt.date == ORIGIN.date()).all())
 
     def test_actual_residual_starts_full_and_decays(self):
         result = predict_portfolio_intraday(
@@ -212,8 +212,8 @@ class PortfolioPredictionTests(unittest.TestCase):
             1.4,
             target_start=ORIGIN + pd.Timedelta(minutes=29),
         )
-        self.assertEqual(result["Data"].iloc[0], pd.Timestamp("2026-06-01 10:30"))
-        self.assertEqual(result["Forecast_horizon_minutes"].iloc[0], 30)
+        self.assertEqual(result["Data"].iloc[0], pd.Timestamp("2026-06-01 10:45"))
+        self.assertEqual(result["Forecast_horizon_minutes"].iloc[0], 45)
 
     def test_severe_downward_deviation_uses_decay_correction(self):
         result = predict_portfolio_intraday(
@@ -269,7 +269,7 @@ class PortfolioPredictionTests(unittest.TestCase):
         with self.assertRaisesRegex(PortfolioIntradayInputError, "missing 1 required"):
             predict_portfolio_intraday(
                 CONFIG,
-                dam_forecast().iloc[1:],
+                dam_forecast().drop(index=1),
                 weather_for_origin(),
                 ORIGIN,
                 1.0,
@@ -399,7 +399,7 @@ class PortfolioProductionTests(unittest.TestCase):
             )
 
             self.assertTrue(config.intraday_results_path.is_file())
-            self.assertEqual(len(result), 55)
+            self.assertEqual(len(result), 56)
             self.assertEqual(
                 pd.read_excel(config.intraday_results_path).columns.tolist(),
                 result.columns.tolist(),

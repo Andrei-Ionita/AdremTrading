@@ -12,7 +12,10 @@ import ml
 import portfolio_intraday as intraday
 from forecast_time import delivery_times, delivery_intervals, local_day_end, round_delivery, utc_strings
 from incuba_intraday import predict_incuba_intraday
-from portfolio_export import ASSET_FILES, CORRECTIONS, aggregate_hourly_portfolio, build_quarter_hourly_portfolio, write_portfolio_excel
+from portfolio_export import (
+    ASSET_FILES, CORRECTIONS, aggregate_hourly_portfolio, build_quarter_hourly_portfolio,
+    capture_references, write_portfolio_excel,
+)
 
 
 def baseline(times, prediction=0.1):
@@ -60,10 +63,11 @@ class ForecastDstTests(unittest.TestCase):
             with self.subTest(day=day):
                 start = pd.Timestamp(day, tz="Europe/Bucharest")
                 times = pd.date_range(start, start + pd.DateOffset(days=1), freq="15min", inclusive="left")
-                frame = baseline(times)
+                frame = baseline(times + pd.Timedelta(minutes=15))
                 with patch("pandas.read_excel", return_value=frame):
                     result = build_quarter_hourly_portfolio({})
                 self.assertEqual(len(result), count)
+                pd.testing.assert_index_equal(delivery_times(result), times, check_names=False)
                 self.assertFalse(result.Lookup.duplicated().any())
                 self.assertFalse(result.Data_UTC.duplicated().any())
                 hourly = aggregate_hourly_portfolio(result)
@@ -84,6 +88,19 @@ class ForecastDstTests(unittest.TestCase):
                     self.assertEqual(reread.Interval.tolist(), output.Interval.tolist())
                     self.assertFalse(reread.Lookup.duplicated().any())
 
+    def test_midnight_end_is_final_delivery_and_can_be_the_next_reference(self):
+        origin = pd.Timestamp("2026-12-31 23:45", tz="Europe/Bucharest")
+        times = pd.date_range(origin, origin.normalize() + pd.DateOffset(days=2), freq="15min")
+        frame = baseline(times)
+        frame.loc[1, "Prediction"] = 0.05
+        config = intraday.NECALUXAN_INTRADAY_CONFIG
+        final = intraday.predict_portfolio_intraday(config, frame, weather(times), origin, 0.10)
+        self.assertEqual(final.Prediction_ID.tolist(), [0.05])
+        self.assertEqual(delivery_times(final)[0], times[1])
+        following = intraday.predict_portfolio_intraday(config, frame, weather(times), times[1], 0.05)
+        self.assertEqual(following.Actual_minus_DAM.iloc[0], 0)
+        self.assertEqual(delivery_times(following)[0], times[2])
+
     def test_every_correction_survives_future_dst_rows(self):
         origin = pd.Timestamp("2026-10-18 12:00", tz="Europe/Bucharest")
         times = pd.date_range(origin, pd.Timestamp("2026-10-25 12:00", tz="Europe/Bucharest"), freq="15min")
@@ -93,7 +110,7 @@ class ForecastDstTests(unittest.TestCase):
                 continue
             with self.subTest(asset=config.asset_key):
                 result = intraday.predict_portfolio_intraday(config, frame, weather(times), origin, 0.08)
-                self.assertEqual(result.Data.iloc[-1], pd.Timestamp("2026-10-18 23:45"))
+                self.assertEqual(result.Data.iloc[-1], pd.Timestamp("2026-10-19 00:00"))
                 self.assertGreater(result.Correction_weight.iloc[0], 0)
                 self.assertAlmostEqual(result.Prediction_ID.iloc[0], 0.08, places=3)
         result = predict_incuba_intraday(frame, weather(times), origin, 0.08)
@@ -108,10 +125,30 @@ class ForecastDstTests(unittest.TestCase):
             config = intraday.NECALUXAN_INTRADAY_CONFIG
             for result in (intraday.predict_portfolio_intraday(config, frame, weather(times), origin, 0.08),
                            predict_incuba_intraday(frame, weather(times), origin, 0.08)):
-                self.assertEqual(result.Data.iloc[-1].strftime("%H:%M"), "23:45")
-                self.assertTrue(result.Data.dt.date.eq(origin.date()).all())
+                self.assertEqual(result.Data.iloc[-1].strftime("%H:%M"), "00:00")
+                self.assertTrue(((delivery_times(result) - pd.Timedelta(minutes=15)).date == origin.date()).all())
                 self.assertFalse(result.Data_UTC.duplicated().any())
                 self.assertAlmostEqual(result.Prediction_ID.iloc[0], 0.08, places=3)
+
+    def test_refresh_matches_repeated_hour_by_utc_and_rejects_invalid_interval(self):
+        ends = pd.date_range("2026-10-25 00:15Z", periods=5, freq="15min").tz_convert("Europe/Bucharest")
+        self.assertEqual(ends[0].tz_localize(None), ends[-1].tz_localize(None))
+        frame = baseline(ends, np.arange(1, 6) / 10)
+        with tempfile.TemporaryDirectory() as temp, patch.object(intraday, "APP_ROOT", Path(temp)):
+            path = Path(temp) / "Astro/Results_Production_Astro_xgb_15min.xlsx"
+            path.parent.mkdir()
+            frame.to_excel(path, index=False)
+            written = (ends[0] - pd.Timedelta(hours=1)).timestamp()
+            os.utime(path, (written, written))
+            first = capture_references(now=ends[0])
+            second = capture_references(first, now=ends[-1])
+            self.assertEqual(first[path, ends[0].value], 0.1)
+            self.assertNotIn((path, ends[0].value), second)
+            self.assertEqual(second[path, ends[-1].value], 0.5)
+            frame.loc[4, "Interval"] += 1
+            frame.to_excel(path, index=False)
+            os.utime(path, (written, written))
+            self.assertEqual(capture_references(now=ends[-1]), {})
 
     def test_explicit_identity_handles_shuffled_folds_and_rejects_mismatches(self):
         times = pd.date_range("2026-10-25 00:00Z", periods=8, freq="15min").tz_convert("Europe/Bucharest")
@@ -127,7 +164,7 @@ class ForecastDstTests(unittest.TestCase):
                 delivery_times(pd.DataFrame({"Data": [stamp]}))
 
     def test_correction_overlay_distinguishes_both_repeated_hours(self):
-        times = pd.date_range("2026-10-25 00:00Z", periods=8, freq="15min").tz_convert("Europe/Bucharest")
+        times = pd.date_range("2026-10-25 00:15Z", periods=8, freq="15min").tz_convert("Europe/Bucharest")
         corrected = baseline(times).rename(columns={"Prediction": "Prediction_ID"})
         corrected["Prediction_ID"] = np.arange(8) / 10
         paths = {str(path): corrected for _, path in CORRECTIONS.values()}

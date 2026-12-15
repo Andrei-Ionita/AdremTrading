@@ -167,7 +167,7 @@ class RenewableCorrectionTests(unittest.TestCase):
 
     def test_real_interval_power_drives_both_directions_without_compounding(self):
         origin = pd.Timestamp('2026-10-05 12:00', tz='Europe/Bucharest')
-        targets = pd.date_range(origin + pd.Timedelta(minutes=15), origin.normalize() + pd.Timedelta(hours=23, minutes=45), freq='15min')
+        targets = pd.date_range(origin, origin.normalize() + pd.DateOffset(days=1), freq='15min')
         baseline = pd.DataFrame({'Data': targets.tz_localize(None),
             'Interval': targets.hour * 4 + targets.minute // 15 + 1, 'Prediction': 0.27})
         weather = pd.DataFrame({'period_end': targets.tz_convert('UTC'), 'ghi': 100.0})

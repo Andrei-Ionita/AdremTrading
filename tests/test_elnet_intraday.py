@@ -30,7 +30,7 @@ ORIGIN = pd.Timestamp("2026-06-01 10:00:00", tz="Europe/Bucharest")
 def weather_for_origin(origin: pd.Timestamp = ORIGIN) -> pd.DataFrame:
     targets = pd.date_range(
         origin,
-        origin.normalize() + pd.Timedelta(hours=23, minutes=45),
+        origin.normalize() + pd.DateOffset(days=1),
         freq="15min",
         tz="Europe/Bucharest",
     )
@@ -98,7 +98,7 @@ class ElnetModelTests(unittest.TestCase):
 
     def test_real_model_smoke_prediction(self):
         result = predict_elnet_intraday(weather_for_origin(), ORIGIN, 0.5)
-        self.assertEqual(len(result), 55)
+        self.assertEqual(len(result), 56)
         self.assertTrue(np.isfinite(result["Prediction_ID"]).all())
         self.assertTrue((result["Prediction_ID"] >= 0).all())
 
@@ -106,10 +106,10 @@ class ElnetModelTests(unittest.TestCase):
 class ElnetFeatureTests(unittest.TestCase):
     def test_origin_generates_only_remaining_same_day_targets(self):
         targets, features = build_elnet_intraday_features(weather_for_origin(), ORIGIN)
-        self.assertEqual(len(targets), 55)
+        self.assertEqual(len(targets), 56)
         self.assertEqual(targets[0], pd.Timestamp("2026-06-01 10:15", tz="Europe/Bucharest"))
-        self.assertEqual(targets[-1], pd.Timestamp("2026-06-01 23:45", tz="Europe/Bucharest"))
-        self.assertTrue((targets.date == ORIGIN.date()).all())
+        self.assertEqual(targets[-1], pd.Timestamp("2026-06-02 00:00", tz="Europe/Bucharest"))
+        self.assertTrue(((targets - pd.Timedelta(minutes=15)).date == ORIGIN.date()).all())
         self.assertEqual(tuple(features.columns), ELNET_DAM_FEATURES)
 
         result = predict_elnet_intraday(
@@ -117,7 +117,7 @@ class ElnetFeatureTests(unittest.TestCase):
         )
         np.testing.assert_array_equal(
             result["Forecast_horizon_minutes"].to_numpy(),
-            np.arange(15, 826, 15),
+            np.arange(15, 841, 15),
         )
 
     def test_weather_is_matched_to_target_timestamp(self):
@@ -134,7 +134,7 @@ class ElnetFeatureTests(unittest.TestCase):
             ORIGIN,
             target_start=target_start,
         )
-        self.assertEqual(targets[0], ORIGIN + pd.Timedelta(minutes=45))
+        self.assertEqual(targets[0], ORIGIN + pd.Timedelta(minutes=60))
 
         result = predict_elnet_intraday(
             weather_for_origin(),
@@ -143,8 +143,8 @@ class ElnetFeatureTests(unittest.TestCase):
             bundle=fake_bundle(),
             target_start=target_start,
         )
-        self.assertEqual(result["Forecast_horizon_minutes"].iloc[0], 45)
-        self.assertEqual(result["Correction_weight"].iloc[0], 0.8409)
+        self.assertEqual(result["Forecast_horizon_minutes"].iloc[0], 60)
+        self.assertEqual(result["Correction_weight"].iloc[0], 0.7711)
 
     def test_missing_or_invalid_weather_fails_clearly(self):
         with self.assertRaisesRegex(ElnetIntradayInputError, "missing 1 required intervals"):
@@ -155,9 +155,17 @@ class ElnetFeatureTests(unittest.TestCase):
         with self.assertRaisesRegex(ElnetIntradayInputError, "NaN or infinite"):
             build_elnet_intraday_features(weather, ORIGIN)
 
-    def test_2345_origin_returns_empty_result(self):
+    def test_direct_model_uses_the_completed_weather_period_for_reference(self):
+        weather = weather_for_origin()
+        weather.loc[0, "ghi"] = 0
+        result = predict_elnet_intraday(weather, ORIGIN, 0.0, bundle=fake_bundle())
+        self.assertEqual(result.Reference_DAM_Prediction.iloc[0], 0)
+        self.assertGreater(result.Prediction_DAM.iloc[0], 0)
+        self.assertEqual(result.Prediction_ID.iloc[0], result.Prediction_DAM.iloc[0])
+
+    def test_after_last_delivery_started_returns_empty_result(self):
         origin = pd.Timestamp("2026-06-01 23:45", tz="Europe/Bucharest")
-        result = predict_elnet_intraday(pd.DataFrame(), origin, 0.0, bundle=fake_bundle())
+        result = predict_elnet_intraday(pd.DataFrame(), origin, 0.0, target_start=origin + pd.Timedelta(minutes=1), bundle=fake_bundle())
         self.assertTrue(result.empty)
 
 

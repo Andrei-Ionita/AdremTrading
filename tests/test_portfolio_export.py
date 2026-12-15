@@ -16,7 +16,7 @@ from incuba_intraday import ADREM_TO_INCUBA_SCALE
 
 
 def forecast(times, values=0.25):
-    times = pd.DatetimeIndex(times)
+    times = pd.DatetimeIndex(times) + pd.Timedelta(minutes=15)
     return pd.DataFrame({"Data": times, "Interval": times.hour * 4 + times.minute // 15 + 1,
                          "Prediction": values})
 
@@ -81,7 +81,7 @@ class PortfolioExportTests(unittest.TestCase):
         corrected_times = self.times[(self.times >= '2026-10-05 12:45') & (self.times < '2026-10-06')]
         for i, (_, path) in enumerate(CORRECTIONS.values()):
             self.frames[str(path.resolve())] = pd.DataFrame({
-                'Data': corrected_times, 'Prediction_ID': 0.01 * (i + 1),
+                'Data': corrected_times + pd.Timedelta(minutes=15), 'Prediction_ID': 0.01 * (i + 1),
             })
         result = self.build(dict.fromkeys(CORRECTIONS, True))
         hourly = aggregate_hourly_portfolio(result)
@@ -101,7 +101,7 @@ class PortfolioExportTests(unittest.TestCase):
 
     def test_disabled_correction_uses_own_timestamp_matched_baseline(self):
         _, path = CORRECTIONS['anasun']
-        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times, 'Prediction_ID': 1.8})
+        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times + pd.Timedelta(minutes=15), 'Prediction_ID': 1.8})
         baseline_path = str(Path('AnaSun/Results_Production_AnaSun_xgb_15min.xlsx').resolve())
         self.frames[baseline_path] = forecast(self.times[1:], 0.3)
         result = self.build({'anasun': False})
@@ -110,7 +110,7 @@ class PortfolioExportTests(unittest.TestCase):
 
     def test_start_uses_own_baseline_independent_of_ulmeni_correction(self):
         _, path = CORRECTIONS['ulmeni']
-        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times, 'Prediction_ID': 0.8})
+        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times + pd.Timedelta(minutes=15), 'Prediction_ID': 0.8})
         start_path = Path('Start Fotovoltaice/Results_Production_Start_Fotovoltaice_xgb_15min.xlsx').resolve()
         self.frames[str(start_path)] = forecast(self.times, 0.123)
         result = self.build({'ulmeni': True})
@@ -121,8 +121,8 @@ class PortfolioExportTests(unittest.TestCase):
     def test_only_weather_confirmed_dark_gaps_are_filled(self):
         path = str(Path('Astro/Results_Production_Astro_xgb_15min.xlsx').resolve())
         missing = pd.Timestamp('2026-09-29 03:00')
-        self.frames[path] = self.frames[path][self.frames[path].Data != missing]
-        weather = pd.DataFrame({'period_end': [missing.tz_localize('Europe/Bucharest').tz_convert('UTC')], 'ghi': [0]})
+        self.frames[path] = self.frames[path][self.frames[path].Data != missing + pd.Timedelta(minutes=15)]
+        weather = pd.DataFrame({'period_end': [missing.tz_localize('Europe/Bucharest').tz_convert('UTC') + pd.Timedelta(minutes=15)], 'ghi': [0]})
         result = self.build(weather=weather)
         self.assertEqual(result.loc[result.Data == missing, 'Prediction_Astro'].item(), 0)
         self.assertFalse(result.isna().any().any())
@@ -146,8 +146,8 @@ class PortfolioExportTests(unittest.TestCase):
     def test_dark_gap_accepts_mixed_solcast_date_formats(self):
         path = str(Path('Astro/Results_Production_Astro_xgb_15min.xlsx').resolve())
         missing = pd.Timestamp('2026-09-29 03:00')
-        self.frames[path] = self.frames[path][self.frames[path].Data != missing]
-        weather = pd.DataFrame({'period_end': ['2026-09-28T23:45:00Z', '2026-09-29'], 'ghi': [0, 0]})
+        self.frames[path] = self.frames[path][self.frames[path].Data != missing + pd.Timedelta(minutes=15)]
+        weather = pd.DataFrame({'period_end': ['2026-09-29', '2026-09-29T00:15:00Z'], 'ghi': [0, 0]})
         result = self.build(weather=weather)
         self.assertEqual(result.loc[result.Data == missing, 'Prediction_Astro'].item(), 0)
 
@@ -208,7 +208,7 @@ class PortfolioExportTests(unittest.TestCase):
         self.set_horizon(pd.date_range('2026-09-30 23:00', periods=8, freq='15min'))
         correction_path = Path('Motif/Results_Production_Motif_DAM_Corrected_Intraday_15min.xlsx')
         self.frames[str(correction_path.resolve())] = pd.DataFrame({
-            'Data': self.times, 'Prediction_ID': 0.4,
+            'Data': self.times + pd.Timedelta(minutes=15), 'Prediction_ID': 0.4,
         })
         result = self.build({'motif': True})
         self.assertEqual(result.Data.tolist(), self.times.tolist())
@@ -223,7 +223,7 @@ class PortfolioExportTests(unittest.TestCase):
     def test_renewable_does_not_inherit_elnet_live_correction(self):
         self.set_horizon(pd.date_range('2026-10-01 10:00', periods=4, freq='15min'))
         _, path = CORRECTIONS['elnet']
-        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times, 'Prediction_ID': 0.6})
+        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times + pd.Timedelta(minutes=15), 'Prediction_ID': 0.6})
         result = self.build({'elnet': True})
         np.testing.assert_allclose(result.Prediction_Elnet, 0.6)
         np.testing.assert_allclose(result.Prediction_Renewable_Energy_Holding,
@@ -232,9 +232,9 @@ class PortfolioExportTests(unittest.TestCase):
     def test_renewable_own_correction_overrides_proxy_without_changing_elnet(self):
         self.set_horizon(pd.date_range('2026-10-05 10:00', periods=4, freq='15min'))
         _, path = CORRECTIONS['elnet']
-        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times, 'Prediction_ID': 0.6})
+        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times + pd.Timedelta(minutes=15), 'Prediction_ID': 0.6})
         _, path = CORRECTIONS['renewable_energy_holding']
-        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times, 'Prediction_ID': [0.1, 0.2, 0.3, 0.4]})
+        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times + pd.Timedelta(minutes=15), 'Prediction_ID': [0.1, 0.2, 0.3, 0.4]})
         flags = {'elnet': True, 'renewable_energy_holding': True}
         result = self.build(flags)
         np.testing.assert_allclose(result.Prediction_Elnet, 0.6)
@@ -247,7 +247,7 @@ class PortfolioExportTests(unittest.TestCase):
     def test_renewable_correction_cannot_activate_pre_october_dates(self):
         self.set_horizon(pd.date_range('2026-09-30 23:00', periods=8, freq='15min'))
         _, path = CORRECTIONS['renewable_energy_holding']
-        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times, 'Prediction_ID': 0.1})
+        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times + pd.Timedelta(minutes=15), 'Prediction_ID': 0.1})
         result = self.build({'renewable_energy_holding': True})
         np.testing.assert_allclose(result.Prediction_Renewable_Energy_Holding, [0] * 4 + [0.1] * 4)
 
