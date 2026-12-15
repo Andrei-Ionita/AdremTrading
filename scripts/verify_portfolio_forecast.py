@@ -127,15 +127,15 @@ def verify(*, refresh_weather=False, output_dir=None, as_of=None, readings_gette
                 if not flags[asset]:
                     continue
                 corrected = pd.read_excel(path)
-                starts = delivery_times(corrected).tz_convert("UTC") - pd.Timedelta(minutes=15)
-                assert starts.min() == now.tz_convert("UTC").ceil("15min")
-                assert starts.max() + pd.Timedelta(minutes=15) == now.normalize() + pd.DateOffset(days=1)
-                positions = delivery_index.get_indexer(starts)
+                ends = delivery_times(corrected).tz_convert("UTC")
+                assert ends.min() == now.tz_convert("UTC").ceil("15min") + pd.Timedelta(minutes=15)
+                assert ends.max() == now.normalize() + pd.DateOffset(days=1)
+                positions = delivery_index.get_indexer(ends)
                 assert (positions >= 0).all(), asset
                 np.testing.assert_allclose(quarters[f"Prediction_{suffix}"].iloc[positions], corrected.Prediction_ID)
             required = pd.date_range(now.tz_convert('UTC').ceil('15min'),
-                                     (now.normalize() + pd.DateOffset(days=2)).tz_convert('UTC') - pd.Timedelta(minutes=15),
-                                     freq='15min')
+                                     (now.normalize() + pd.DateOffset(days=2)).tz_convert('UTC'),
+                                     freq='15min', inclusive='right')
             assert required.isin(delivery_times(quarters).tz_convert('UTC')).all(), 'Incomplete delivery horizon'
             assert len(quarters.filter(like='Prediction_').columns) == len(ASSET_FILES) + 2
             hours = aggregate_hourly_portfolio(quarters)

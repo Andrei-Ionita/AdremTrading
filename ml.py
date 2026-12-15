@@ -5478,7 +5478,7 @@ def predicting_exporting_Start_Fotovoltaice_15min(
 	output_path="./Start Fotovoltaice/Results_Production_Start_Fotovoltaice_xgb_15min.xlsx",
 ):
 	from pathlib import Path
-	from forecast_time import solcast_times, utc_strings, delivery_intervals
+	from forecast_time import solcast_times, utc_strings, baseline_sequence
 	from portfolio_intraday import START_FOTOVOLTAICE_INTRADAY_CONFIG
 	df = pd.read_csv(weather_path)
 	required = {"period_end", "air_temp", "cloud_opacity", "ghi"}
@@ -5509,7 +5509,7 @@ def predicting_exporting_Start_Fotovoltaice_15min(
 	predictions[df["is_dark"].to_numpy(dtype=bool)] = 0
 	limited = df["Interval"].between(interval_from * 4, interval_to * 4)
 	predictions[limited] *= 1 - limitation_percentage / 100
-	result = pd.DataFrame({"Data": df["Data"], "Interval": delivery_intervals(stamps), "Prediction": np.round(predictions, 3)})
+	result = pd.DataFrame({"Data": df["Data"], "Interval": baseline_sequence(stamps), "Prediction": np.round(predictions, 3)})
 	result["Data_UTC"] = utc_strings(stamps)
 	result["Lookup"] = result["Data"].dt.strftime("%d.%m.%Y") + result["Interval"].astype(str)
 	Path(output_path).parent.mkdir(parents=True, exist_ok=True)

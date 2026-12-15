@@ -1,10 +1,22 @@
 # AdremTrading forecast quarter alignment
 
-**Fixed locally on 15 December 2026.** The app converts weather period ends
-to delivery starts at portfolio export. Meter corrections compare the
+**Fixed locally on 15 December 2026.** Forecasts retain their delivery ends.
+The app counts completed periods since midnight. Meter corrections compare the
 completed quarter with its own forecast. Trained features and the trading
 workbook remain unchanged. Regenerate both downloads after deployment.
 Existing exports and database history retain their original labels.
+
+## Delivery-end convention
+
+On a regular winter day, 12:00–12:15 CET ends at 12:15 CET, trading
+interval **49**. The same instant is 11:15 UTC and 13:15 Bucharest.
+The trading workbook adds four quarters to select Bucharest key **53**.
+The dashboard shows the CET/CEST end and trading interval. Excel keeps
+the Bucharest lookup convention expected by that workbook.
+
+The first quarter ends at 00:15. An end at 00:00 closes the preceding
+delivery day. Count elapsed quarters in the relevant timezone to handle
+92, 96 or 100 quarters on clock-change and regular days.
 
 ## Which side introduces the offset?
 
@@ -24,27 +36,26 @@ workbook establishes the consumer convention. Later workbooks were unavailable.
 [The offline trace](trace_export.py) sent synthetic weather through all 22
 active generators, replacing trained models with a predictor that returns
 distinct energy markers. The shared export produced 24 columns including
-the two derived sites. The marker ending at 12:15 Bucharest kept model
-feature 50. It previously appeared under quarter 50. The fixed workbook
-round trip puts it under quarter 49 for 12:00–12:15.
+the two derived sites. The 12:15 CET marker appeared under trading quarter
+49 on the dashboard and Bucharest key 53 in the Excel round trip. A separate
+marker ending at 12:15 Bucharest kept model feature 50 and exported under
+Bucharest quarter 49, trading quarter 45.
 
-The hourly download groups by the hour of the exported timestamp. It used
-the endpoints 12:00 through 12:45 for the noon hour. Using delivery starts
-instead included the endpoints 12:15 through 13:00. In the synthetic
+The hourly download groups quarters by the hour they complete. The hour
+ending at 13:00 includes the ends 12:15, 12:30, 12:45 and 13:00. In the synthetic
 Necaluxan example this changed the noon total from 0.210 to 0.360 MWh.
 All individual prediction values were identical in both runs.
 
-The export joins forecasts and corrections by end time. It subtracts 15
-elapsed minutes in UTC once, then computes the Bucharest delivery date,
-UTC identity, interval, lookup key and hourly group. The trace checks year
+The export joins forecasts and corrections by their original end time.
+The local and UTC timestamps stay unchanged. The trace checks year
 rollover and both clock changes. The downstream workbook's same-date lookup
 across the CET/Bucharest midnight boundary remains a separate check.
 
 An offline replay used the 22 trained generators, cached weather and the
 14 archived meter totals for the quarter ending 4 December at 13:45
 Bucharest. Constant-power samples reproduced each total for the reader.
-At 13:45:52 the first eligible delivery began at 14:00. All corrected
-values matched their exported starts. The portfolio had 24 columns, 673
+At 13:45:52 the first eligible delivery ended at 14:15. All corrected
+values matched their exported ends. The portfolio had 24 columns, 673
 quarters and 168 complete hours. UTC keys were unique. This checks timing
 without reconstructing the exact forecasts seen by the desk.
 
@@ -93,18 +104,16 @@ A center difference can also reflect outages, asymmetric shading and gaps.
 1. [Solcast](https://www.solcast.com/blog/evaluating-accuracy-satellite-irradiance)
    labels period averages by their end. AdremTrading preserves that timestamp
    in [ml.py](../../ml.py) and [portfolio_export.py](../../portfolio_export.py).
-   The old lookup used the date and interval of the end. The fixed lookup
-   uses the start while preserving the model clock.
+   The old lookup added one to the number of completed quarters. The fixed
+   lookup uses the count directly while preserving the model clock.
 2. The local 24 November ID Trade workbook, sheet Trades, uses the same date
    and CET quarter plus four in all 1,728 intraday links to Forecast_15min.
-   Example C47/D47 gives quarter 45 at 11:00 CET. I47 and CT47 select key
-   49 (12:00 Bucharest), then multiply MWh by four for MW. The delivery
-   ends at 12:15 Bucharest. The app previously assigned key **50**.
+   Example C47/D47 gives quarter 45 covering 11:00–11:15 CET. I47 and CT47
+   select key 49 (ending at 12:15 Bucharest), then multiply MWh by four for
+   MW. The app previously assigned key **50**.
    The corrected export assigns **49**.
-3. The webus guards worktree already separates the two clocks in
-   `Forecast_functions.py:107–115`. Derive the delivery start by subtracting
-   15 minutes from the source end in UTC. [source_key](mapping.py) traces
-   the legacy end-labelled file for diagnosis only.
+3. [source_key](mapping.py) reproduces the legacy file's extra quarter
+   for diagnosis only. The current export uses the delivery end directly.
 4. A fingerprint against the repository export on 1 December matches
    366/431 positive day-ahead cells at plus four versus six each at plus
    three and plus five (07:00–16:00, tolerance 0.00006 MW). Only 15/430

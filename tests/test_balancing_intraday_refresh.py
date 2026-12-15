@@ -46,7 +46,7 @@ class IntradayRefreshTests(unittest.TestCase):
         from portfolio_export import RENEWABLE_ENERGY_HOLDING_RESULTS_PATH
 
         frame = pd.DataFrame({
-            'Data': pd.to_datetime(['2026-09-30 23:45', '2026-10-01 00:00']),
+            'Data': pd.to_datetime(['2026-10-01 00:00', '2026-10-01 00:15']),
             'Interval': [96, 1],
             'Prediction_Renewable_Energy_Holding': [0, 0.237],
             'Lookup': ['30.09.202696', '01.10.20261'],
@@ -65,13 +65,13 @@ class IntradayRefreshTests(unittest.TestCase):
         pd.testing.assert_frame_equal(result, frame)
         self.assertIn('./Forecast_15min.xlsx', written)
         renewable = written[str(RENEWABLE_ENERGY_HOLDING_RESULTS_PATH)]
-        self.assertEqual(renewable.Data.tolist(), [pd.Timestamp('2026-10-01')])
+        self.assertEqual(renewable.Data.tolist(), [pd.Timestamp('2026-10-01 00:15')])
         self.assertEqual(renewable.Prediction.tolist(), [0.237])
         self.assertEqual(renewable.columns.tolist(), ['Data', 'Interval', 'Prediction', 'Lookup'])
 
     def test_gcsp_is_aggregated_into_hourly_portfolio_export(self):
         quarters = pd.DataFrame({
-            "Data": pd.date_range("2026-09-28 09:00", periods=8, freq="15min"),
+            "Data": pd.date_range("2026-09-28 09:15", periods=8, freq="15min"),
             "Interval": range(37, 45),
             "Prediction_GCSP": [0.1, 0.2, 0.3, 0.4, 0.2, 0.2, 0.2, 0.2],
         })
@@ -131,7 +131,7 @@ class IntradayRefreshTests(unittest.TestCase):
 
     def test_anasun_is_aggregated_into_hourly_portfolio_export(self):
         quarters = pd.DataFrame({
-            "Data": pd.date_range("2026-09-28 09:00", periods=8, freq="15min"),
+            "Data": pd.date_range("2026-09-28 09:15", periods=8, freq="15min"),
             "Interval": range(37, 45),
             "Prediction_AnaSun": [0.1, 0.2, 0.3, 0.4, 0.2, 0.2, 0.2, 0.2],
         })

@@ -7,7 +7,7 @@ import pandas as pd
 
 import portfolio_intraday as intraday
 from forecast_time import (
-    QUARTER, baseline_intervals, delivery_times, delivery_intervals, delivery_starts, utc_strings,
+    QUARTER, baseline_intervals, delivery_days, delivery_intervals, delivery_times, utc_strings,
 )
 from incuba_intraday import ADREM_TO_INCUBA_SCALE, INCUBA_INTRADAY_RESULTS_PATH
 
@@ -131,6 +131,29 @@ def capture_references(previous=None, now=None):
     return saved
 
 
+def trading_view(frame):
+    """Show trading quarters without exposing the model's internal interval as a market key."""
+    local = delivery_times(frame)
+    ends = local.tz_convert("Europe/Berlin")
+    view = frame.drop(columns=["Interval", "Lookup"], errors="ignore").rename(columns={
+        "Data": "End (Bucharest)", "Forecast_origin": "Forecast origin (Bucharest)",
+    })
+    view.insert(0, "Delivery day", delivery_days(ends).date)
+    view.insert(1, "Interval (CET/CEST)", delivery_intervals(ends))
+    view.insert(2, "Delivery end", ends.strftime("%H:%M %Z"))
+    return view
+
+
+def _label_portfolio(result, ends, minutes):
+    """Keep local and UTC ends. The Trade workbook looks up Bucharest intervals."""
+    intervals = delivery_intervals(ends, minutes)
+    result.insert(0, "Data", ends.tz_localize(None))
+    result.insert(1, "Interval", intervals)
+    result["Data_UTC"] = utc_strings(ends)
+    result["Lookup"] = delivery_days(ends).strftime("%d.%m.%Y") + intervals.astype(str)
+    return result.reset_index(drop=True)
+
+
 def build_quarter_hourly_portfolio(enabled_corrections):
     baselines = {}
     weather_paths = {}
@@ -156,10 +179,8 @@ def build_quarter_hourly_portfolio(enabled_corrections):
     result = pd.DataFrame(index=targets)
     for suffix, series in baselines.items():
         result[f"Prediction_{suffix}"] = _align_baseline(series, targets, weather_paths[suffix], suffix)
-    # Join baselines, weather and corrections on their original period ends.
-    # Market dates, intervals and hourly groups refer to the delivery start.
-    starts = delivery_starts(targets)
-    before_switch = starts < RENEWABLE_ENERGY_HOLDING_START.tz_localize("Europe/Bucharest")
+    # The quarter ending at the switch midnight still belongs to the prior day.
+    before_switch = targets <= RENEWABLE_ENERGY_HOLDING_START.tz_localize("Europe/Bucharest")
     if (~before_switch).any():
         result["Prediction_Renewable_Energy_Holding"] = (
             result["Prediction_Elnet"] * RENEWABLE_ENERGY_HOLDING_SCALE
@@ -189,20 +210,13 @@ def build_quarter_hourly_portfolio(enabled_corrections):
     for suffix in ("Incuba", "Start_Fotovoltaice", "AnaSun", "GCSP"):
         column = f"Prediction_{suffix}"
         result[column] = result.pop(column)
-    result.insert(0, "Data", starts.tz_localize(None))
-    result.insert(1, "Interval", delivery_intervals(starts))
-    result["Data_UTC"] = utc_strings(starts)
-    result["Lookup"] = result["Data"].dt.strftime("%d.%m.%Y") + result["Interval"].astype(str)
-    return result.reset_index(drop=True)
+    return _label_portfolio(result, targets, 15)
 
 
 def write_portfolio_excel(frame, destination):
     """Export date/interval columns without exposing internal UTC timestamps."""
     exported = frame.drop(columns=["Data_UTC"], errors="ignore").copy()
-    dates = pd.to_datetime(exported["Data"], errors="raise", format="mixed")
-    if dates.dt.tz is not None:
-        dates = dates.dt.tz_convert("Europe/Bucharest")
-    exported["Data"] = dates.dt.date
+    exported["Data"] = delivery_days(delivery_times(frame)).date
     exported.to_excel(destination, index=False)
 
 
@@ -215,13 +229,10 @@ def aggregate_hourly_portfolio(quarters):
     if not np.isfinite(values.to_numpy(dtype=float)).all() or (values < 0).any().any():
         raise ValueError("Cannot aggregate missing or invalid forecast quarters.")
     values.index = stamps
-    groups = values.groupby(values.index.tz_convert("UTC").floor("h"))
+    # Ends 12:15, 12:30, 12:45 and 13:00 form the hour ending at 13:00.
+    groups = values.groupby(values.index.tz_convert("UTC").ceil("h"))
     counts = groups.size()
     # A partial leading/trailing hour is not a complete hourly energy forecast.
     result = groups.sum(min_count=4).loc[counts == 4].copy()
     hours = result.index.tz_convert("Europe/Bucharest")
-    result.insert(0, "Data", hours.tz_localize(None).normalize())
-    result.insert(1, "Interval", delivery_intervals(hours, minutes=60))
-    result["Data_UTC"] = utc_strings(hours)
-    result["Lookup"] = result["Data"].dt.strftime("%d.%m.%Y") + result["Interval"].astype(str)
-    return result.reset_index(drop=True)
+    return _label_portfolio(result, hours, 60)

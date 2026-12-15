@@ -14,7 +14,7 @@ import requests
 
 from ml import fetching_Start_Fotovoltaice_data_15min as fetch
 from ml import predicting_exporting_Start_Fotovoltaice_15min as predict
-from forecast_time import delivery_intervals, delivery_times, utc_strings
+from forecast_time import baseline_sequence, delivery_times, utc_strings
 from portfolio_intraday import START_FOTOVOLTAICE_INTRADAY_CONFIG as CONFIG
 from portfolio_intraday import run_portfolio_intraday_forecast
 from portfolio_export import ASSET_FILES
@@ -65,7 +65,7 @@ class StartFotovoltaiceForecastTests(unittest.TestCase):
                 )
                 targets = times[times > origin]
                 pd.testing.assert_index_equal(delivery_times(result), targets, check_names=False)
-                self.assertEqual(result.Interval.tolist(), delivery_intervals(targets).tolist())
+                self.assertEqual(result.Interval.tolist(), baseline_sequence(targets).tolist())
                 self.assertFalse(result.Data_UTC.duplicated().any())
                 np.testing.assert_allclose(result.Last_Productie, 0.08)
                 self.assertEqual(result.Prediction_ID.iloc[0], 0.08)
@@ -126,7 +126,7 @@ class StartFotovoltaiceForecastTests(unittest.TestCase):
         self.assertEqual(result.Data.iloc[0], pd.Timestamp('2026-07-15 13:00'))
         self.assertEqual(model.predict.call_args.args[0][0, 0], 53)
 
-    def test_repeated_dst_hour_keeps_unique_delivery_intervals(self):
+    def test_repeated_dst_hour_keeps_unique_baseline_sequence(self):
         model = Mock(n_features_in_=6)
         model.predict.return_value = np.array([.1, .1])
         result = self.run_prediction(weather(['2026-10-25T00:00:00Z','2026-10-25T01:00:00Z']), model)

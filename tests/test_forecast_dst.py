@@ -10,11 +10,11 @@ import pandas as pd
 
 import ml
 import portfolio_intraday as intraday
-from forecast_time import delivery_times, delivery_intervals, local_day_end, round_delivery, utc_strings
+from forecast_time import delivery_times, baseline_sequence, local_day_end, round_delivery, utc_strings
 from incuba_intraday import predict_incuba_intraday
 from portfolio_export import (
     ASSET_FILES, CORRECTIONS, aggregate_hourly_portfolio, build_quarter_hourly_portfolio,
-    capture_references, write_portfolio_excel,
+    capture_references, trading_view, write_portfolio_excel,
 )
 
 
@@ -52,7 +52,7 @@ class ForecastDstTests(unittest.TestCase):
                         self.assertEqual(len(output), 100)
                         self.assertEqual(output.Data.duplicated().sum(), 4)
                         pd.testing.assert_index_equal(delivery_times(output), times, check_names=False)
-                        expected_intervals = (delivery_intervals(times) if suffix == 'Start_Fotovoltaice'
+                        expected_intervals = (baseline_sequence(times) if suffix == 'Start_Fotovoltaice'
                                               else times.hour * 4 + times.minute // 15 + 1)
                         self.assertEqual(output.Interval.tolist(), expected_intervals.tolist())
             finally:
@@ -62,8 +62,8 @@ class ForecastDstTests(unittest.TestCase):
         for day, count in (("2026-03-29", 92), ("2026-10-18", 96), ("2026-10-25", 100)):
             with self.subTest(day=day):
                 start = pd.Timestamp(day, tz="Europe/Bucharest")
-                times = pd.date_range(start, start + pd.DateOffset(days=1), freq="15min", inclusive="left")
-                frame = baseline(times + pd.Timedelta(minutes=15))
+                times = pd.date_range(start, start + pd.DateOffset(days=1), freq="15min", inclusive="right")
+                frame = baseline(times)
                 with patch("pandas.read_excel", return_value=frame):
                     result = build_quarter_hourly_portfolio({})
                 self.assertEqual(len(result), count)
@@ -72,6 +72,7 @@ class ForecastDstTests(unittest.TestCase):
                 self.assertFalse(result.Data_UTC.duplicated().any())
                 hourly = aggregate_hourly_portfolio(result)
                 self.assertEqual(len(hourly), count // 4)
+                pd.testing.assert_index_equal(delivery_times(hourly), times[3::4], check_names=False)
                 self.assertEqual(hourly.Interval.tolist(), list(range(1, count // 4 + 1)))
                 self.assertFalse(hourly.Lookup.duplicated().any())
                 for column in result.filter(like="Prediction_"):
@@ -84,9 +85,19 @@ class ForecastDstTests(unittest.TestCase):
                     self.assertNotIn('Data_UTC', reread.columns)
                     self.assertEqual(len(reread), len(output))
                     np.testing.assert_allclose(reread.filter(like='Prediction_'), output.filter(like='Prediction_'))
-                    self.assertTrue(reread.Data.eq(reread.Data.dt.normalize()).all())
+                    self.assertTrue(reread.Data.eq(start.tz_localize(None)).all())
                     self.assertEqual(reread.Interval.tolist(), output.Interval.tolist())
                     self.assertFalse(reread.Lookup.duplicated().any())
+
+    def test_trading_view_counts_actual_cet_quarters_through_midnight(self):
+        for day, count in (("2026-03-29", 92), ("2026-10-25", 100), ("2026-12-31", 96)):
+            with self.subTest(day=day):
+                midnight = pd.Timestamp(day, tz="Europe/Berlin")
+                ends = pd.date_range(midnight, midnight + pd.DateOffset(days=1), freq="15min", inclusive="right")
+                view = trading_view(baseline(ends.tz_convert("Europe/Bucharest")))
+                self.assertEqual(view["Interval (CET/CEST)"].tolist(), list(range(1, count + 1)))
+                self.assertTrue(view["Delivery day"].eq(midnight.date()).all())
+                self.assertTrue(view["Delivery end"].is_unique)
 
     def test_midnight_end_is_final_delivery_and_can_be_the_next_reference(self):
         origin = pd.Timestamp("2026-12-31 23:45", tz="Europe/Bucharest")

@@ -494,7 +494,7 @@ def create_excel_file_with_all_forecasts_15min(
 	})
 	if "Prediction_Renewable_Energy_Holding" in df_all:
 		renewable = df_all.loc[
-			df_all["Data"] >= RENEWABLE_ENERGY_HOLDING_START,
+			df_all["Data"] > RENEWABLE_ENERGY_HOLDING_START,
 			["Data", "Interval", "Prediction_Renewable_Energy_Holding", "Lookup"]
 			+ (["Data_UTC"] if "Data_UTC" in df_all else []),
 		].rename(columns={"Prediction_Renewable_Energy_Holding": "Prediction"})
@@ -567,6 +567,12 @@ def refresh_intraday_corrections(refreshers=None, *, saved_references=None):
 	return available, results, errors
 #=====================================================================BALANGING MARKET INTRADAY===================================================================================================
 
+def _show_site_forecast(frame):
+	from portfolio_export import trading_view
+
+	st.dataframe(trading_view(frame))
+
+
 def render_balancing_market_intraday_page():
 	
 	# Web App Title
@@ -583,7 +589,7 @@ def render_balancing_market_intraday_page():
 		if forecast_requested:
 			from portfolio_export import capture_references
 			st.session_state["dam_references"] = capture_references(st.session_state.get("dam_references"))
-			st.caption("Site tables show weather period ends in Bucharest time. Portfolio downloads use delivery starts.")
+			st.caption("Site tables show delivery ends and trading intervals in CET/CEST. Excel lookup keys use Bucharest time.")
 			# Forecasting Astro
 			# Updating the indisponibility, if any
 			result_Astro = render_indisponibility_db_Astro()
@@ -598,7 +604,7 @@ def render_balancing_market_intraday_page():
 				interval_to = 24
 				limitation_percentage = 0
 			fetching_Astro_data_15min()
-			st.dataframe(predicting_exporting_Astro_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
+			_show_site_forecast(predicting_exporting_Astro_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
 			file_path = './Astro/Results_Production_Astro_xgb_15min.xlsx'
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
@@ -618,7 +624,7 @@ def render_balancing_market_intraday_page():
 				interval_to = 24
 				limitation_percentage = 0
 			fetching_Imperial_data_15min()
-			st.dataframe(predicting_exporting_Imperial_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
+			_show_site_forecast(predicting_exporting_Imperial_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
 			file_path = './Imperial/Results_Production_Imperial_xgb_15min.xlsx'
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
@@ -638,7 +644,7 @@ def render_balancing_market_intraday_page():
 				interval_to = 24
 				limitation_percentage = 0
 			fetching_Kahraman_data_15min()
-			st.dataframe(predicting_exporting_Kahraman_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
+			_show_site_forecast(predicting_exporting_Kahraman_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
 			file_path = './Kahraman/Production/Results_Production_Kahraman_xgb_15min.xlsx'
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
@@ -658,7 +664,7 @@ def render_balancing_market_intraday_page():
 				interval_to = 24
 				limitation_percentage = 0
 			fetching_SunEnergy_data_15min()
-			st.dataframe(predicting_exporting_SunEnergy_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
+			_show_site_forecast(predicting_exporting_SunEnergy_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
 			file_path = './SunEnergy/Production/Results_Production_SunEnergy_xgb_15min.xlsx'
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
@@ -678,7 +684,7 @@ def render_balancing_market_intraday_page():
 				interval_to = 24
 				limitation_percentage = 0
 			fetching_SolarEnergy_data_15min()
-			st.dataframe(predicting_exporting_SolarEnergy_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
+			_show_site_forecast(predicting_exporting_SolarEnergy_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
 			file_path = './Solar Energy Ulmeni/Results_Production_SolarEnergy_xgb_15min.xlsx'
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
@@ -765,7 +771,7 @@ def render_balancing_market_intraday_page():
 				interval_to = 24
 				limitation_percentage = 0
 			fetching_Dragosel_data_15min()
-			st.dataframe(predicting_exporting_Dragosel_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
+			_show_site_forecast(predicting_exporting_Dragosel_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
 			file_path = './Dragosel/Results_Production_Dragosel_xgb_15min.xlsx'
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
@@ -785,7 +791,7 @@ def render_balancing_market_intraday_page():
 				interval_to = 24
 				limitation_percentage = 0
 			fetching_GESS_data_15min()
-			st.dataframe(predicting_exporting_GESS_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
+			_show_site_forecast(predicting_exporting_GESS_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
 			file_path = './GES/Results_Production_GES_xgb_15min.xlsx'
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
@@ -805,7 +811,7 @@ def render_balancing_market_intraday_page():
 				interval_to = 24
 				limitation_percentage = 0
 			fetching_NRG_data_15min()
-			st.dataframe(predicting_exporting_NRG_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
+			_show_site_forecast(predicting_exporting_NRG_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
 			file_path = './NRG/Results_Production_NRG_xgb_15min.xlsx'
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
@@ -825,7 +831,7 @@ def render_balancing_market_intraday_page():
 				interval_to = 24
 				limitation_percentage = 0
 			fetching_Sun_Grow_Lucia_data_15min()
-			st.dataframe(predicting_exporting_Sun_Grow_Lucia_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
+			_show_site_forecast(predicting_exporting_Sun_Grow_Lucia_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
 			file_path = './Sun_Grow_Lucia/Results_Production_Sun_Grow_Lucia_xgb_15min.xlsx'
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
@@ -845,7 +851,7 @@ def render_balancing_market_intraday_page():
 				interval_to = 24
 				limitation_percentage = 0
 			fetching_Photovoltaic_Energy_Project_data_15min()
-			st.dataframe(predicting_exporting_Photovoltaic_Energy_Project_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
+			_show_site_forecast(predicting_exporting_Photovoltaic_Energy_Project_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
 			file_path = './Photovoltaic_Energy_Project/Results_Production_Photovoltaic_Energy_Project_xgb_15min.xlsx'
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
@@ -865,7 +871,7 @@ def render_balancing_market_intraday_page():
 				interval_to = 24
 				limitation_percentage = 0
 			fetching_MM_MV_data_15min()
-			st.dataframe(predicting_exporting_MM_MV_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
+			_show_site_forecast(predicting_exporting_MM_MV_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
 			file_path = './MM_MV/Results_Production_MM_MV_xgb_15min.xlsx'
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
@@ -885,7 +891,7 @@ def render_balancing_market_intraday_page():
 				interval_to = 24
 				limitation_percentage = 0
 			fetching_Rosiori_data_15min()
-			st.dataframe(predicting_exporting_Rosiori_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
+			_show_site_forecast(predicting_exporting_Rosiori_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
 			file_path = './Rosiori/Results_Production_Rosiori_xgb_15min.xlsx'
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
@@ -905,7 +911,7 @@ def render_balancing_market_intraday_page():
 				interval_to = 24
 				limitation_percentage = 0
 			fetching_Necaluxan_data_15min()
-			st.dataframe(predicting_exporting_Necaluxan_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
+			_show_site_forecast(predicting_exporting_Necaluxan_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
 			file_path = './Necaluxan/Results_Production_Necaluxan_xgb_15min.xlsx'
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
@@ -925,7 +931,7 @@ def render_balancing_market_intraday_page():
 				interval_to = 24
 				limitation_percentage = 0
 			fetching_Adrem_data_15min()
-			st.dataframe(predicting_exporting_Adrem_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
+			_show_site_forecast(predicting_exporting_Adrem_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
 			file_path = './Adrem/Results_Production_Adrem_xgb_15min.xlsx'
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
@@ -945,7 +951,7 @@ def render_balancing_market_intraday_page():
 				interval_to = 24
 				limitation_percentage = 0
 			fetching_Anto_data_15min()
-			st.dataframe(predicting_exporting_Anto_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
+			_show_site_forecast(predicting_exporting_Anto_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
 			file_path = './Anto/Results_Production_Anto_xgb_15min.xlsx'
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
@@ -965,7 +971,7 @@ def render_balancing_market_intraday_page():
 				interval_to = 24
 				limitation_percentage = 0
 			fetching_Ferma_data_15min()
-			st.dataframe(predicting_exporting_Ferma_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
+			_show_site_forecast(predicting_exporting_Ferma_15min(interval_from=interval_from, interval_to=interval_to, limitation_percentage=limitation_percentage))
 			file_path = './Ferma/Results_Production_Ferma_xgb_15min.xlsx'
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
@@ -993,22 +999,22 @@ def render_balancing_market_intraday_page():
 
 			# Forecasting AnaSun
 			fetching_AnaSun_data_15min()
-			st.dataframe(predicting_exporting_AnaSun_15min(1, 24, 0))
+			_show_site_forecast(predicting_exporting_AnaSun_15min(1, 24, 0))
 
 			# Forecasting Start Fotovoltaice with its own model.
 			fetching_Start_Fotovoltaice_data_15min()
-			st.dataframe(predicting_exporting_Start_Fotovoltaice_15min(1, 24, 0))
+			_show_site_forecast(predicting_exporting_Start_Fotovoltaice_15min(1, 24, 0))
 
 			# Forecasting GCSP
 			fetching_GCSP_data_15min()
-			st.dataframe(predicting_exporting_GCSP_15min(1, 24, 0))
+			_show_site_forecast(predicting_exporting_GCSP_15min(1, 24, 0))
 
 			# Refresh corrections after every DAM file is ready so the export uses the newest readings.
 			intraday_available, correction_results, correction_errors = refresh_intraday_corrections(
 				saved_references=st.session_state.get("dam_references")
 			)
 			for correction_result in correction_results.values():
-				st.dataframe(correction_result)
+				_show_site_forecast(correction_result)
 			for display_name, error in correction_errors.items():
 				st.warning(f"{display_name} correction skipped; DAM retained: {error}")
 			quarter_hourly = create_excel_file_with_all_forecasts_15min(

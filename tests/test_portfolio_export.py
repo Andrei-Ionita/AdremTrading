@@ -7,23 +7,24 @@ import numpy as np
 import pandas as pd
 from openpyxl import load_workbook
 
+from forecast_time import delivery_intervals, delivery_times
 from portfolio_export import (
     ASSET_FILES, CORRECTIONS, RENEWABLE_ENERGY_HOLDING_SCALE,
     aggregate_hourly_portfolio, build_quarter_hourly_portfolio,
-    write_portfolio_excel,
+    trading_view, write_portfolio_excel,
 )
 from incuba_intraday import ADREM_TO_INCUBA_SCALE
 
 
 def forecast(times, values=0.25):
-    times = pd.DatetimeIndex(times) + pd.Timedelta(minutes=15)
+    times = pd.DatetimeIndex(times)
     return pd.DataFrame({"Data": times, "Interval": times.hour * 4 + times.minute // 15 + 1,
                          "Prediction": values})
 
 
 class PortfolioExportTests(unittest.TestCase):
     def setUp(self):
-        self.times = pd.date_range('2026-09-28 12:15', '2026-09-29 14:00', freq='15min')
+        self.times = pd.date_range('2026-09-28 12:30', '2026-09-29 14:15', freq='15min')
         self.frames = {}
         for suffix, directory, filename, _ in ASSET_FILES:
             path = Path(directory) / f'Results_Production_{filename}_xgb_15min.xlsx'
@@ -37,6 +38,32 @@ class PortfolioExportTests(unittest.TestCase):
               patch('pathlib.Path.is_file', return_value=True),
               patch('pandas.read_csv', return_value=weather)):
             return build_quarter_hourly_portfolio(flags or {})
+
+    def test_cet_quarter_49_keeps_1215_end_and_matches_workbook_plus_four(self):
+        cet_ends = pd.date_range('2026-12-15 12:15', periods=4, freq='15min', tz='Europe/Berlin')
+        local_ends = cet_ends.tz_convert('Europe/Bucharest')
+        self.set_horizon(local_ends)
+        path = str(Path('Necaluxan/Results_Production_Necaluxan_xgb_15min.xlsx').resolve())
+        self.frames[path] = forecast(local_ends, [0.1, 0.2, 0.3, 0.4])
+        view = trading_view(self.frames[path])
+        self.assertEqual(view["Interval (CET/CEST)"].iloc[0], 49)
+        self.assertEqual(view["Delivery end"].iloc[0], "12:15 CET")
+        self.assertEqual(self.frames[path].Interval.iloc[0], 54)
+        result = self.build()
+        actual_ends = delivery_times(result).tz_convert('Europe/Berlin')
+        pd.testing.assert_index_equal(actual_ends, cet_ends, check_names=False)
+        self.assertEqual(delivery_intervals(actual_ends).tolist(), [49, 50, 51, 52])
+        self.assertEqual(result.Interval.tolist(), [53, 54, 55, 56])
+        buffer = io.BytesIO()
+        write_portfolio_excel(result, buffer)
+        buffer.seek(0)
+        exported = pd.read_excel(buffer)
+        key = f"15.12.2026{49 + 4}"
+        self.assertEqual(exported.loc[exported.Lookup == key, 'Prediction_Necaluxan'].item(), 0.1)
+        hour = aggregate_hourly_portfolio(result)
+        self.assertEqual(delivery_times(hour)[0], cet_ends[-1])
+        self.assertEqual(hour.Interval.item(), 14)
+        self.assertAlmostEqual(hour.Prediction_Necaluxan.item(), 1.0)
 
     def test_shifted_and_shuffled_files_align_for_entire_horizon(self):
         path = str(Path('AnaSun/Results_Production_AnaSun_xgb_15min.xlsx').resolve())
@@ -67,7 +94,7 @@ class PortfolioExportTests(unittest.TestCase):
             workbook.close()
             buffer.seek(0)
             reread = pd.read_excel(buffer)
-            self.assertEqual(reread.Data.tolist(), frame.Data.dt.normalize().tolist())
+            self.assertEqual(reread.Data.tolist(), (frame.Data - pd.Timedelta(seconds=1)).dt.normalize().tolist())
             self.assertEqual(reread.Interval.tolist(), frame.Interval.tolist())
             self.assertNotIn('Data_UTC', reread.columns)
             self.assertEqual(reread.columns.tolist(), [column for column in frame if column != 'Data_UTC'])
@@ -75,17 +102,17 @@ class PortfolioExportTests(unittest.TestCase):
             np.testing.assert_allclose(reread.filter(like='Prediction_'), frame.filter(like='Prediction_'))
 
     def test_all_14_active_corrections_reach_both_excel_downloads(self):
-        self.set_horizon(pd.date_range('2026-10-05 12:15', '2026-10-06 14:00', freq='15min'))
+        self.set_horizon(pd.date_range('2026-10-05 12:30', '2026-10-06 14:15', freq='15min'))
         self.assertEqual(len(CORRECTIONS), 14)
         self.assertNotIn('motif', CORRECTIONS)
-        corrected_times = self.times[(self.times >= '2026-10-05 12:45') & (self.times < '2026-10-06')]
+        corrected_times = self.times[(self.times >= '2026-10-05 13:00') & (self.times <= '2026-10-06')]
         for i, (_, path) in enumerate(CORRECTIONS.values()):
             self.frames[str(path.resolve())] = pd.DataFrame({
-                'Data': corrected_times + pd.Timedelta(minutes=15), 'Prediction_ID': 0.01 * (i + 1),
+                'Data': corrected_times, 'Prediction_ID': 0.01 * (i + 1),
             })
         result = self.build(dict.fromkeys(CORRECTIONS, True))
         hourly = aggregate_hourly_portfolio(result)
-        hour = hourly[(hourly.Data == pd.Timestamp('2026-10-05')) & (hourly.Interval == 14)].iloc[0]
+        hour = hourly[(hourly.Data == pd.Timestamp('2026-10-05 14:00')) & (hourly.Interval == 14)].iloc[0]
         for i, (suffix, _) in enumerate(CORRECTIONS.values()):
             column = f'Prediction_{suffix}'
             selected = result[result.Data.isin(corrected_times)][column]
@@ -101,7 +128,7 @@ class PortfolioExportTests(unittest.TestCase):
 
     def test_disabled_correction_uses_own_timestamp_matched_baseline(self):
         _, path = CORRECTIONS['anasun']
-        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times + pd.Timedelta(minutes=15), 'Prediction_ID': 1.8})
+        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times, 'Prediction_ID': 1.8})
         baseline_path = str(Path('AnaSun/Results_Production_AnaSun_xgb_15min.xlsx').resolve())
         self.frames[baseline_path] = forecast(self.times[1:], 0.3)
         result = self.build({'anasun': False})
@@ -110,7 +137,7 @@ class PortfolioExportTests(unittest.TestCase):
 
     def test_start_uses_own_baseline_independent_of_ulmeni_correction(self):
         _, path = CORRECTIONS['ulmeni']
-        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times + pd.Timedelta(minutes=15), 'Prediction_ID': 0.8})
+        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times, 'Prediction_ID': 0.8})
         start_path = Path('Start Fotovoltaice/Results_Production_Start_Fotovoltaice_xgb_15min.xlsx').resolve()
         self.frames[str(start_path)] = forecast(self.times, 0.123)
         result = self.build({'ulmeni': True})
@@ -120,9 +147,9 @@ class PortfolioExportTests(unittest.TestCase):
 
     def test_only_weather_confirmed_dark_gaps_are_filled(self):
         path = str(Path('Astro/Results_Production_Astro_xgb_15min.xlsx').resolve())
-        missing = pd.Timestamp('2026-09-29 03:00')
-        self.frames[path] = self.frames[path][self.frames[path].Data != missing + pd.Timedelta(minutes=15)]
-        weather = pd.DataFrame({'period_end': [missing.tz_localize('Europe/Bucharest').tz_convert('UTC') + pd.Timedelta(minutes=15)], 'ghi': [0]})
+        missing = pd.Timestamp('2026-09-29 03:15')
+        self.frames[path] = self.frames[path][self.frames[path].Data != missing]
+        weather = pd.DataFrame({'period_end': [missing.tz_localize('Europe/Bucharest').tz_convert('UTC')], 'ghi': [0]})
         result = self.build(weather=weather)
         self.assertEqual(result.loc[result.Data == missing, 'Prediction_Astro'].item(), 0)
         self.assertFalse(result.isna().any().any())
@@ -145,8 +172,8 @@ class PortfolioExportTests(unittest.TestCase):
 
     def test_dark_gap_accepts_mixed_solcast_date_formats(self):
         path = str(Path('Astro/Results_Production_Astro_xgb_15min.xlsx').resolve())
-        missing = pd.Timestamp('2026-09-29 03:00')
-        self.frames[path] = self.frames[path][self.frames[path].Data != missing + pd.Timedelta(minutes=15)]
+        missing = pd.Timestamp('2026-09-29 03:15')
+        self.frames[path] = self.frames[path][self.frames[path].Data != missing]
         weather = pd.DataFrame({'period_end': ['2026-09-29', '2026-09-29T00:15:00Z'], 'ghi': [0, 0]})
         result = self.build(weather=weather)
         self.assertEqual(result.loc[result.Data == missing, 'Prediction_Astro'].item(), 0)
@@ -158,7 +185,7 @@ class PortfolioExportTests(unittest.TestCase):
             self.build()
 
     def test_hourly_does_not_treat_partial_hours_as_complete(self):
-        frame = pd.DataFrame({'Data': pd.date_range('2026-09-28 12:30', periods=7, freq='15min'),
+        frame = pd.DataFrame({'Data': pd.date_range('2026-09-28 12:45', periods=7, freq='15min'),
                               'Prediction_Astro': [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]})
         result = aggregate_hourly_portfolio(frame)
         self.assertEqual(result.Interval.tolist(), [14])
@@ -185,7 +212,7 @@ class PortfolioExportTests(unittest.TestCase):
         self.assertNotIn('Prediction_Motif', result)
 
     def test_october_uses_elnet_proxy_without_reading_motif_or_new_asset_files(self):
-        self.set_horizon(pd.date_range('2026-10-01 10:00', periods=8, freq='15min'))
+        self.set_horizon(pd.date_range('2026-10-01 10:15', periods=8, freq='15min'))
         elnet_path = str(Path('Elnet/Results_Production_Elnet_xgb_15min.xlsx').resolve())
         self.frames[elnet_path] = forecast(self.times, np.arange(8) * 0.05).iloc[::-1]
         result = self.build({'motif': True})
@@ -205,10 +232,10 @@ class PortfolioExportTests(unittest.TestCase):
             np.testing.assert_allclose(reread[column], frame[column])
 
     def test_crossing_horizon_switches_at_bucharest_midnight(self):
-        self.set_horizon(pd.date_range('2026-09-30 23:00', periods=8, freq='15min'))
+        self.set_horizon(pd.date_range('2026-09-30 23:15', periods=8, freq='15min'))
         correction_path = Path('Motif/Results_Production_Motif_DAM_Corrected_Intraday_15min.xlsx')
         self.frames[str(correction_path.resolve())] = pd.DataFrame({
-            'Data': self.times + pd.Timedelta(minutes=15), 'Prediction_ID': 0.4,
+            'Data': self.times, 'Prediction_ID': 0.4,
         })
         result = self.build({'motif': True})
         self.assertEqual(result.Data.tolist(), self.times.tolist())
@@ -221,20 +248,20 @@ class PortfolioExportTests(unittest.TestCase):
                                    [0, RENEWABLE_ENERGY_HOLDING_SCALE])
 
     def test_renewable_does_not_inherit_elnet_live_correction(self):
-        self.set_horizon(pd.date_range('2026-10-01 10:00', periods=4, freq='15min'))
+        self.set_horizon(pd.date_range('2026-10-01 10:15', periods=4, freq='15min'))
         _, path = CORRECTIONS['elnet']
-        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times + pd.Timedelta(minutes=15), 'Prediction_ID': 0.6})
+        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times, 'Prediction_ID': 0.6})
         result = self.build({'elnet': True})
         np.testing.assert_allclose(result.Prediction_Elnet, 0.6)
         np.testing.assert_allclose(result.Prediction_Renewable_Energy_Holding,
                                    0.25 * RENEWABLE_ENERGY_HOLDING_SCALE)
 
     def test_renewable_own_correction_overrides_proxy_without_changing_elnet(self):
-        self.set_horizon(pd.date_range('2026-10-05 10:00', periods=4, freq='15min'))
+        self.set_horizon(pd.date_range('2026-10-05 10:15', periods=4, freq='15min'))
         _, path = CORRECTIONS['elnet']
-        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times + pd.Timedelta(minutes=15), 'Prediction_ID': 0.6})
+        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times, 'Prediction_ID': 0.6})
         _, path = CORRECTIONS['renewable_energy_holding']
-        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times + pd.Timedelta(minutes=15), 'Prediction_ID': [0.1, 0.2, 0.3, 0.4]})
+        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times, 'Prediction_ID': [0.1, 0.2, 0.3, 0.4]})
         flags = {'elnet': True, 'renewable_energy_holding': True}
         result = self.build(flags)
         np.testing.assert_allclose(result.Prediction_Elnet, 0.6)
@@ -245,17 +272,17 @@ class PortfolioExportTests(unittest.TestCase):
         np.testing.assert_allclose(fallback.Prediction_Renewable_Energy_Holding, 0.25 * RENEWABLE_ENERGY_HOLDING_SCALE)
 
     def test_renewable_correction_cannot_activate_pre_october_dates(self):
-        self.set_horizon(pd.date_range('2026-09-30 23:00', periods=8, freq='15min'))
+        self.set_horizon(pd.date_range('2026-09-30 23:15', periods=8, freq='15min'))
         _, path = CORRECTIONS['renewable_energy_holding']
-        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times + pd.Timedelta(minutes=15), 'Prediction_ID': 0.1})
+        self.frames[str(path.resolve())] = pd.DataFrame({'Data': self.times, 'Prediction_ID': 0.1})
         result = self.build({'renewable_energy_holding': True})
         np.testing.assert_allclose(result.Prediction_Renewable_Energy_Holding, [0] * 4 + [0.1] * 4)
 
     def test_switch_uses_bucharest_not_utc_calendar_date(self):
-        self.set_horizon(pd.date_range('2026-09-30 21:00Z', periods=4, freq='15min'))
+        self.set_horizon(pd.date_range('2026-09-30 21:15Z', periods=4, freq='15min'))
         result = self.build()
         self.assertNotIn('Prediction_Motif', result)
-        self.assertEqual(result.Data.iloc[0], pd.Timestamp('2026-10-01'))
+        self.assertEqual(result.Data.iloc[0], pd.Timestamp('2026-10-01 00:15'))
 
 
 if __name__ == '__main__':

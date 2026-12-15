@@ -53,10 +53,20 @@ def local_day_end(timestamp):
     return timestamp.normalize() + pd.DateOffset(days=1)
 
 
-def delivery_starts(period_ends):
-    """Convert Solcast ends to physical starts once, at the portfolio boundary."""
-    ends = pd.DatetimeIndex(period_ends).tz_convert("UTC")
-    return (ends - QUARTER).tz_convert(LOCAL_TIMEZONE)
+def delivery_days(period_ends):
+    """Midnight closes the preceding delivery day. Keep each actual end intact."""
+    ends = pd.DatetimeIndex(period_ends)
+    return (ends - pd.Timedelta(seconds=1)).normalize()
+
+
+def delivery_intervals(period_ends, minutes=15):
+    """Count completed periods since local midnight in the supplied timezone."""
+    ends = pd.DatetimeIndex(period_ends)
+    elapsed = ends - delivery_days(ends)
+    period = pd.Timedelta(minutes=minutes)
+    if (elapsed % period != pd.Timedelta(0)).any():
+        raise ValueError(f"Delivery ends must fall on {minutes}-minute boundaries.")
+    return (elapsed // period).astype(int)
 
 
 def correction_ends(origin, target_start=None):
@@ -72,7 +82,7 @@ def baseline_intervals(frame, ends, label):
     intervals = pd.to_numeric(frame["Interval"], errors="coerce").to_numpy(dtype=float)
     clock = ends.hour * 4 + ends.minute // 15 + 1
     if not (np.array_equal(intervals, clock) or
-            (UTC_COLUMN in frame and np.array_equal(intervals, delivery_intervals(ends)))):
+            (UTC_COLUMN in frame and np.array_equal(intervals, baseline_sequence(ends)))):
         raise ValueError(f"{label} Interval values do not match their timestamps.")
     return intervals.astype(int)
 
@@ -120,7 +130,7 @@ def correction_baseline(frame, origin, targets, *, scale, cap, label, saved_refe
     return float(values[0]), baseline
 
 
-def delivery_intervals(stamps, minutes=15):
-    """Sequential market intervals: 92/96/100 quarters on 23/24/25-hour days."""
+def baseline_sequence(stamps, minutes=15):
+    """Legacy sequential baseline labels. Portfolio keys use delivery_intervals."""
     stamps = pd.DatetimeIndex(stamps)
     return ((stamps - stamps.normalize()) / pd.Timedelta(minutes=minutes)).astype(int) + 1

@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from forecast_time import delivery_intervals, local_day_end, utc_strings
+from forecast_time import baseline_sequence, local_day_end, utc_strings
 from portfolio_intraday import (
     ANASUN_INTRADAY_CONFIG,
     ANTO_INTRADAY_CONFIG,
@@ -141,7 +141,7 @@ class PortfolioPredictionTests(unittest.TestCase):
         targets = pd.date_range(origin, local_day_end(origin), freq="15min")
         frame = pd.DataFrame({
             "Data": targets.tz_localize(None), "Data_UTC": utc_strings(targets),
-            "Interval": delivery_intervals(targets), "Prediction": 0.1,
+            "Interval": baseline_sequence(targets), "Prediction": 0.1,
         })
         weather = pd.DataFrame({"period_end": utc_strings(targets), "ghi": 100.0})
         mismatched_utc = frame.copy()
