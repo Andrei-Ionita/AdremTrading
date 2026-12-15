@@ -454,7 +454,31 @@ def main() -> None:
         except Exception:
             LOGGER.exception("Power collection cycle failed before completion")
         return
+    _start_desk_publisher()
     run_continuous(assets, max_workers, asset_timeout_seconds, interval_seconds)
+
+
+def _start_desk_publisher() -> threading.Thread | None:
+    """Publish the meter-corrected forecast for the trading desk beside the readers.
+
+    It runs in its own thread and only reads and writes PostgreSQL, so a failure there can
+    never stop or delay a portal read. DESK_FORECAST_ENABLED=0 switches it off.
+    """
+    if not _bool_env("DESK_FORECAST_ENABLED", True):
+        return None
+    interval_seconds = _positive_int("DESK_FORECAST_INTERVAL_SECONDS", 120)
+
+    def publish() -> None:
+        try:
+            import desk_forecast
+
+            desk_forecast.run_publisher(STOP_EVENT, interval_seconds=interval_seconds)
+        except Exception as exc:
+            LOGGER.error("Desk forecast publisher stopped (%s)", type(exc).__name__)
+
+    thread = threading.Thread(target=publish, name="desk-forecast", daemon=True)
+    thread.start()
+    return thread
 
 
 def _configured_assets() -> list[str]:

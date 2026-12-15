@@ -113,3 +113,20 @@ scaled Ulmeni forecast. Optional `START_FOTOVOLTAICE_LATITUDE` and
 `START_FOTOVOLTAICE_LONGITUDE` environment variables override these coordinates. Its existing
 ADC `start_fotovoltaice` readings still correct the independently generated
 baseline; the 0.996 MW capacity bound and correction decay remain unchanged.
+
+## Trading Desk Forecast
+
+The trading dashboard compares the newest production forecast with what is notified on
+the quarter-hours still open for intraday trading. It reads the table `desk_forecast`.
+
+- "Forecast Portfolio" in the web app saves each corrected plant's base forecast and
+  target radiation to `desk_forecast_base` (`desk_forecast.publish_base`). The base files
+  live in the web container, which the worker cannot see.
+- The worker applies the unchanged meter correction to that saved base every two
+  minutes and upserts `desk_forecast` (`desk_forecast.publish_corrections`): per plant and
+  delivery end, `baseline_mw` and `corrected_mw` (average MW, MWh x 4). A plant whose
+  correction cannot be made keeps its base forecast, with the reason in `note`.
+- Rows are keyed by the delivery end as an instant. No interval number is shared.
+- `DESK_FORECAST_ENABLED=0` switches the publisher off;
+  `DESK_FORECAST_INTERVAL_SECONDS` changes its cadence (default 120).
+- The dashboard needs a read-only login with `SELECT` on `desk_forecast` only.

@@ -567,6 +567,21 @@ def refresh_intraday_corrections(refreshers=None, *, saved_references=None):
 	return available, results, errors
 #=====================================================================BALANGING MARKET INTRADAY===================================================================================================
 
+def _publish_desk_base():
+	"""Save the new base forecasts for the trading desk's dashboard. The power-reader worker
+	corrects them with the meters every two minutes. Never interrupts the page."""
+	try:
+		import desk_forecast
+
+		caption, warnings = desk_forecast.publish_base_report()
+	except Exception as exc:
+		caption, warnings = None, [f"Trading desk forecast was not published ({type(exc).__name__})."]
+	for warning in warnings:
+		st.warning(warning)
+	if caption:
+		st.caption(caption)
+
+
 def _show_site_forecast(frame):
 	from portfolio_export import trading_view
 
@@ -1034,6 +1049,7 @@ def render_balancing_market_intraday_page():
 				use_renewable_energy_holding_intraday=intraday_available["renewable_energy_holding"],
 			)
 			create_excel_file_with_all_forecasts(quarter_hourly)
+			_publish_desk_base()
 
 	with col2:
 		if export_requested:

@@ -313,11 +313,52 @@ class ContinuousWorkerTests(unittest.TestCase):
             patch.object(worker, "ensure_schema"),
             patch.object(worker, "run_continuous") as continuous,
             patch.object(worker, "run_cycle") as cycle,
+            patch.object(worker, "_start_desk_publisher") as publisher,
             patch.object(worker.STOP_EVENT, "is_set", return_value=False),
         ):
             worker.main()
         continuous.assert_called_once_with(["hng"], 3, 180, 180)
         cycle.assert_not_called()
+        publisher.assert_called_once_with()
+
+    def test_the_desk_publisher_runs_beside_the_readers_and_can_be_switched_off(self):
+        import desk_forecast
+
+        ran = threading.Event()
+
+        def run_publisher(stop_event, *, interval_seconds):
+            self.assertIs(stop_event, worker.STOP_EVENT)
+            self.assertEqual(interval_seconds, 45)
+            ran.set()
+
+        with (
+            patch.dict(os.environ, {"DESK_FORECAST_INTERVAL_SECONDS": "45"}, clear=True),
+            patch.object(desk_forecast, "run_publisher", run_publisher),
+        ):
+            thread = worker._start_desk_publisher()
+            thread.join(timeout=10)
+        self.assertTrue(ran.is_set())
+        self.assertTrue(thread.daemon)
+
+        with patch.dict(os.environ, {"DESK_FORECAST_ENABLED": "0"}, clear=True):
+            self.assertIsNone(worker._start_desk_publisher())
+
+    def test_a_publisher_that_cannot_start_never_stops_the_readers(self):
+        def broken(stop_event, *, interval_seconds):
+            raise RuntimeError("unexpected")
+
+        import desk_forecast
+
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch.object(desk_forecast, "run_publisher", broken),
+            patch.object(worker, "LOGGER") as logger,
+        ):
+            thread = worker._start_desk_publisher()
+            thread.join(timeout=10)
+        self.assertFalse(thread.is_alive())
+        logger.error.assert_called_once()
+        self.assertNotIn("unexpected", str(logger.error.call_args))
 
 
     def test_unexpected_scheduler_failure_cleans_up_every_active_process(self):
