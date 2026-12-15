@@ -63,10 +63,14 @@ seconds. The web service reads the latest completed 15-minute interval from
 that database when a forecast correction is requested. Missing or insufficient
 samples retain the base forecast and produce a warning.
 
-Corrections anchor the next forecast to the completed interval's measured
-energy, in either direction, with a two-hour decay half-life. Elnet, Horeco and
-HNG use their generated base forecast files. The 15-minute portfolio is joined
-by timestamp, and the hourly download sums four complete corrected quarters.
+Corrections compare measured energy with the forecast for the same completed
+quarter. The residual applies only to deliveries that have yet to start,
+with a two-hour decay half-life. A missing reference retains the base forecast.
+Elnet uses the FusionSolar plant-list Current Power in kW. The reader rejects
+missing table values and the correction skips quarters containing older
+overview readings. Elnet, Horeco and HNG use their generated base forecast
+files. The portfolio joins quarters by delivery end. Each hourly total sums
+four complete quarters after applying eligible corrections.
 
 The source-specific interval API is also available for diagnostics:
 

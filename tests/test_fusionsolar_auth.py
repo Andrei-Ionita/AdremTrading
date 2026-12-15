@@ -141,6 +141,53 @@ class FusionSolarAuthenticationTests(unittest.TestCase):
         self.assertEqual(page.wait_for_function.call_args.kwargs['arg'], 'cef horeco costesti')
         self.assertEqual(page.wait_for_function.call_args.kwargs['timeout'], 15000)
 
+    def test_elnet_requires_plant_list_power_even_when_overview_is_available(self):
+        scraper = self.scraper(plant_name='Elnet Biomasa.GR')
+        playwright = MagicMock()
+        context = playwright.__enter__.return_value.chromium.launch_persistent_context.return_value
+        with tempfile.TemporaryDirectory() as directory, patch(
+            'power_reading.scrapers.fusionsolar_scraper.sync_playwright', return_value=playwright
+        ), patch.object(scraper, '_open_session'), patch.object(
+            scraper, '_read_validated_overview_active_power', return_value=(305.421, 'overview')
+        ) as overview, patch.object(
+            scraper, '_extract_current_power_with_plants_fallback', side_effect=[212.52, 0.0, None]
+        ):
+            result = scraper._scrape_once(Path(directory))
+            self.assertEqual(result.pv_kw, 212.52)
+            self.assertEqual(result.source, 'table-current-power-forced')
+            self.assertEqual(scraper._scrape_once(Path(directory)).pv_kw, 0)
+            with self.assertRaisesRegex(RuntimeError, 'Current Power is unavailable'):
+                scraper._scrape_once(Path(directory))
+            overview.assert_not_called()
+            self.assertEqual(context.close.call_count, 3)
+
+    def test_elnet_table_requires_matching_plant_and_current_power_column(self):
+        scraper = self.scraper(plant_name='Elnet Biomasa.GR')
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                for header, cell, expected in (
+                    ('Current Power (kW)', '212.52', 212.52),
+                    ('Current Power (kW)', '0.305', 0.305),
+                    ('Current Power (kW)', '1,234.56 kW', 1234.56),
+                    ('Current Power (kW)', '0.225 MW', None),
+                    ('Current Power', '212.52', None),
+                    ('Putere activă (kW)', '1.234,56', 1234.56),
+                    ('Current Power (kW)', '--', None),
+                    ('Current Power (MW)', '0.21', None),
+                    ('Yield today (kWh)', '952.47', None),
+                ):
+                    with self.subTest(header=header, cell=cell):
+                        page.set_content(f"""
+                            <table><thead><tr><th>Plant</th><th>Capacity</th><th>{header}</th></tr></thead>
+                            <tbody><tr><td>Elnet Biomasa.GR</td><td>2700 kW</td><td>{cell}</td></tr>
+                            <tr><td>Elnet Biomasa.GR 2</td><td>10 kW</td><td>9</td></tr></tbody></table>
+                        """)
+                        self.assertEqual(scraper._extract_current_power_from_table(page), expected)
+            finally:
+                browser.close()
+
     def test_overview_wait_accepts_requested_station_instead_of_requiring_table(self):
         page = Mock(url='https://example.test/cloud.html#/view/station/NE=123/overview')
         self.scraper(plant_name='Elnet Biomasa.GR')._wait_for_plant_list(page)

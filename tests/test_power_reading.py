@@ -183,13 +183,13 @@ class WorkerTests(unittest.TestCase):
 
 
 class FusionSolarSelectionTests(unittest.TestCase):
-    def test_elnet_validated_overview_power_is_not_rejected_by_inverter_nominal(self):
+    def test_elnet_overview_is_not_a_valid_production_source(self):
         value_kw = _extract_validated_overview_active_power_kw(
             "Elnet Biomasa.GR 3,188 MW Putere activ\u0103 Putere nominal\u0103 invertor 2.700,0 kW",
             "Elnet Biomasa.GR",
         )
 
-        self.assertEqual(value_kw, 3_188.0)
+        self.assertIsNone(value_kw)
 
     def test_motif_validated_overview_power_uses_active_power(self):
         value_kw = _extract_validated_overview_active_power_kw(

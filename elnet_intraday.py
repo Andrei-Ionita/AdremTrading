@@ -19,7 +19,6 @@ ELNET_INTRADAY_RESULTS_PATH = (
     APP_ROOT / "Elnet" / "Results_Production_Elnet_DAM_Corrected_Intraday_15min.xlsx"
 )
 ELNET_TIMEZONE = "Europe/Bucharest"
-MAX_SAMPLE_GAP = pd.Timedelta(minutes=7, seconds=30)
 CORRECTION_INITIAL_WEIGHT = 1.0
 CORRECTION_HALF_LIFE_MINUTES = 120.0
 
@@ -102,66 +101,15 @@ def calculate_elnet_interval_energy(
     interval_start: pd.Timestamp,
     interval_end: pd.Timestamp,
 ) -> float:
-    start = _local_timestamp(interval_start)
-    end = _local_timestamp(interval_end)
-    if start >= end:
-        raise ElnetIntradayInputError("The Elnet production interval is invalid.")
+    # Apply the same source and gap checks in both Elnet forecast paths.
+    from portfolio_intraday import (
+        ELNET_INTRADAY_CONFIG, PortfolioIntradayInputError, calculate_interval_energy,
+    )
 
-    samples = []
-    for reading in readings:
-        observed_raw = getattr(reading, "timestamp_utc", None)
-        try:
-            observed_at = pd.Timestamp(observed_raw)
-        except Exception as exc:
-            raise ElnetIntradayInputError("An Elnet production timestamp is invalid.") from exc
-        if observed_at.tzinfo is None:
-            raise ElnetIntradayInputError("An Elnet production timestamp has no timezone.")
-        observed_at = observed_at.tz_convert(ELNET_TIMEZONE)
-        if observed_at < start:
-            continue
-        power_mw = _finite_number(getattr(reading, "pv_mw", None), "Elnet power")
-        if power_mw < 0:
-            raise ElnetIntradayInputError("Elnet production cannot be negative.")
-        samples.append((observed_at, power_mw))
-
-    if not samples:
-        raise ElnetIntradayInputError(
-            f"No Elnet power samples are available for the completed interval {start} to {end}."
-        )
-
-    samples.sort(key=lambda sample: sample[0])
-    timestamps = pd.DatetimeIndex(sample[0] for sample in samples)
-    if timestamps.duplicated().any():
-        raise ElnetIntradayInputError("Elnet production contains duplicate sample timestamps.")
-    if timestamps[-1] > end:
-        raise ElnetIntradayInputError(
-            "Elnet interval energy cannot use samples after the interval end."
-        )
-
-    interval_samples = [sample for sample in samples if start <= sample[0] <= end]
-    if len(interval_samples) < 2:
-        raise ElnetIntradayInputError(
-            "Elnet interval energy requires at least two power samples from the completed interval."
-        )
-    gaps = pd.Series([sample[0] for sample in interval_samples]).diff().dropna()
-    if (gaps > MAX_SAMPLE_GAP).any():
-        raise ElnetIntradayInputError(
-            "Elnet power samples contain a gap larger than 7.5 minutes."
-        )
-
-    points = list(interval_samples)
-    if points[0][0] > start:
-        points.insert(0, (start, points[0][1]))
-    if points[-1][0] < end:
-        points.append((end, points[-1][1]))
-
-    energy_mwh = 0.0
-    for (left_time, left_power), (right_time, right_power) in zip(points, points[1:]):
-        duration_hours = (right_time - left_time).total_seconds() / 3600
-        energy_mwh += (left_power + right_power) / 2 * duration_hours
-    if not np.isfinite(energy_mwh) or energy_mwh < 0:
-        raise ElnetIntradayInputError("Calculated Elnet interval energy is invalid.")
-    return float(energy_mwh)
+    try:
+        return calculate_interval_energy(ELNET_INTRADAY_CONFIG, readings, interval_start, interval_end)
+    except PortfolioIntradayInputError as exc:
+        raise ElnetIntradayInputError(str(exc)) from exc
 
 
 def get_latest_elnet_forecast_origin(

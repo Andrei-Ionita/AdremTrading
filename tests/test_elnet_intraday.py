@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 from datetime import timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -170,6 +171,55 @@ class ElnetFeatureTests(unittest.TestCase):
 
 
 class ElnetProductionTests(unittest.TestCase):
+    def test_1220_run_compares_quarter_49_and_corrects_quarter_51(self):
+        import portfolio_intraday as portfolio
+        from portfolio_export import trading_view
+
+        zone = "Europe/Berlin"
+        now = pd.Timestamp("2026-12-15 12:20", tz=zone)
+        end = pd.Timestamp("2026-12-15 12:15", tz=zone)
+        samples = [
+            PowerReading("elnet", stamp.isoformat(), 0.20, None, None, "table-current-power-forced")
+            for stamp in pd.date_range(end - pd.Timedelta(minutes=15), periods=5, freq="3min")
+        ]
+
+        def readings(asset, *, start, end):
+            self.assertEqual(asset, "elnet")
+            self.assertEqual(start, pd.Timestamp("2026-12-15 11:00Z"))
+            self.assertEqual(end, pd.Timestamp("2026-12-15 11:15Z"))
+            return samples
+
+        origin, energy = get_latest_elnet_forecast_origin(now=now, readings_getter=readings)
+        self.assertEqual(origin, end)
+        self.assertAlmostEqual(energy, 0.05)
+        ends = pd.date_range(origin, origin.normalize() + pd.DateOffset(days=1), freq="15min")
+        baseline = pd.DataFrame({
+            "Data": ends.tz_localize(None),
+            "Interval": ends.hour * 4 + ends.minute // 15 + 1,
+            "Prediction": [0.074, 0.059] + [0.056] * (len(ends) - 2),
+        })
+        weather = pd.DataFrame({"period_end": ends.tz_convert("UTC"), "ghi": 100.0})
+        result = portfolio.predict_portfolio_intraday(
+            portfolio.ELNET_INTRADAY_CONFIG, baseline, weather, origin, energy, target_start=now,
+        )
+        first = trading_view(result).iloc[0]
+        self.assertEqual(first["Interval (CET/CEST)"], 51)
+        self.assertEqual(first["Delivery end"], "12:45 CET")
+        self.assertEqual(first.Reference_DAM_Prediction, 0.074)
+        self.assertEqual(first.Prediction_DAM, 0.056)
+        self.assertEqual(first.Correction_weight, 0.917)
+        self.assertEqual(first.Prediction_ID, 0.034)
+
+    def test_mixed_overview_and_table_samples_cannot_drive_a_correction(self):
+        readings = [replace(row, source="table-current-power-forced") for row in production_readings()]
+        start = ORIGIN - pd.Timedelta(minutes=15)
+        self.assertAlmostEqual(calculate_elnet_interval_energy(readings, start, ORIGIN), 0.8125)
+        readings[1] = replace(readings[1], source="active-power-text")
+        with self.assertRaisesRegex(ElnetIntradayInputError, "overview power"):
+            calculate_elnet_interval_energy(readings, start, ORIGIN)
+        with self.assertRaisesRegex(ElnetIntradayInputError, "overview power"):
+            run_elnet_intraday_forecast(now=ORIGIN, readings_getter=lambda *args, **kwargs: readings)
+
     def test_completed_quarter_uses_integrated_energy(self):
         energy = calculate_elnet_interval_energy(
             production_readings(values=(2.0, 4.0, 6.0, 8.0)),

@@ -6,6 +6,69 @@ completed quarter with its own forecast. Trained features and the trading
 workbook remain unchanged. Regenerate both downloads after deployment.
 Existing exports and database history retain their original labels.
 
+## Production and replay check on 15 December
+
+The read-only check covered the AdremTrading reader, the Power Reading
+database used by bmflow, the saved web forecasts and the bmflow P&L rows.
+The deployed files still showed the old behavior at 11:55 CET. The
+following results distinguish those files from the local replay.
+
+### Meter records
+
+From 4 December through 14:45 CET on 15 December, 10,184 comparable
+bmflow records for 13 metered portfolio members matched the Power Reading
+database exactly. Group samples by their CET quarter, require at least
+three active-power samples, average MW, floor at zero and round to four
+decimals. The comparison covers stored dates with eligible samples.
+It excludes workbook fallbacks and does not establish settlement accuracy.
+
+AdremTrading separately integrates irregular MW samples to MWh and
+holds the nearest in-quarter reading at each edge. Of 68,292 samples
+examined from 25 November onward, none had a duplicate asset/timestamp
+or nonfinite power. On 15 December, 429 of 434 site quarters from
+07:00 through 14:45 CET passed coverage and validity checks. Astro missed
+two and Imperial three. The two sources need not agree to the last decimal.
+
+**Elnet** showed a persistent difference in magnitude. Across 11 complete
+days from 4–14 December, the FusionSolar daily yield counter totaled
+51.790 MWh. Trapezoidal integration of the desk feed gave 51.794 MWh,
+or 51.782 MWh using only plant-table samples. AdremTrading's overview
+field gave 74.749 MWh, 44.3% high. The local reader requires the Elnet
+plant row and its Current Power field in kW. An unavailable value or a
+quarter containing old overview samples leaves the baseline in place.
+The portal parser was tested with local HTML. Live collection with the
+changed reader still needs verification after deployment.
+
+### Forecast and correction
+
+* The 22 trained generators reproduced all 14,806 stored forecast values
+  from the saved 15-minute weather rows. This checks reproducibility,
+  not forecast accuracy.
+* At 11:55 CET all 14 saved meter inputs matched the completed quarter
+  ending 11:45 (Q47). The freshly generated forecasts began at 12:00
+  (Q48). Production used Q48 as the reference and assigned its resulting
+  value to Q49. All 616 saved correction rows carried the extra quarter.
+  Without a prior Q47 forecast the local replay skipped all 14 corrections.
+* For 11 successive origins Q49–Q59, replaying at each boundary and five
+  minutes later gave 308 site runs. Independent checks of references,
+  eligible ends, decay, darkness and caps matched all 11,550 targets.
+  The arithmetic check used the recorded inputs before rejecting the
+  unreliable Elnet source.
+* At 12:20 CET, Q49 ended at 12:15, Q50 was underway, and Q51 ended
+  at 12:45. Necaluxan's Q49 meter was 0.283664 MWh against 0.851 MWh.
+  Applying the 0.9170 weight to that residual changed Q51 from 0.775
+  to 0.255 MWh. A separate replay using Elnet plant-table readings at
+  their collection times changed its Q51 result from 0.053 to 0.034 MWh.
+  All other sites were unchanged in both downloads.
+
+The separate bmflow asset-watch calculation at commit `331ba68` uses the
+last three finished quarters. At 12:20 it used Q47–Q49 and computed
+estimates starting with the already-running Q50. Its first tradable
+quarter was Q55. This is separate from the AdremTrading workbook export.
+The desk retains final uploads. On 15 December the stored Q49–Q52
+allocations differed from the 11:55 export for all 13 compared sites,
+so that file cannot establish what the desk used for those intervals.
+
 ## Delivery-end convention
 
 On a regular winter day, 12:00–12:15 CET ends at 12:15 CET, trading

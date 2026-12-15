@@ -217,6 +217,10 @@ def calculate_interval_energy(
         observed_at = observed_at.tz_convert(LOCAL_TIMEZONE)
         if observed_at < start:
             continue
+        if config.asset_key == "elnet" and getattr(reading, "source", None) == "active-power-text":
+            raise PortfolioIntradayInputError(
+                "Elnet quarter contains unreliable overview power. Waiting for plant-list readings."
+            )
         power_mw = _finite_number(
             getattr(reading, "pv_mw", None),
             f"{config.display_name} power",

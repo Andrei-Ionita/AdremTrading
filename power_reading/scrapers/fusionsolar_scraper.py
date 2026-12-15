@@ -50,7 +50,6 @@ LABELS = ("PV", "Load", "Grid")
 NUM_RE = re.compile(r"([0-9]+(?:[.,][0-9]+)?)")
 VALIDATED_OVERVIEW_ACTIVE_POWER_PLANTS = {
     "cai de vis",
-    "elnet biomasa.gr",
 }
 
 
@@ -160,16 +159,19 @@ class FusionSolarScraper:
                         )
 
                 if self._force_table_current_power():
+                    # Elnet's overview Active power overstates its daily yield.
+                    # Use the same plant-list Current Power as the desk reader.
                     table_kw = self._extract_current_power_with_plants_fallback(page)
-                    if table_kw is not None:
-                        return PowerSnapshot(
-                            pv_kw=table_kw,
-                            load_kw=None,
-                            grid_kw=None,
-                            timestamp_utc=datetime.now(tz=timezone.utc).isoformat(),
-                            source="table-current-power-forced",
-                            raw_excerpt=_compact_excerpt(page.locator("body").first.inner_text()),
-                        )
+                    if table_kw is None or not math.isfinite(table_kw) or table_kw < 0:
+                        raise RuntimeError("Elnet plant-list Current Power is unavailable.")
+                    return PowerSnapshot(
+                        pv_kw=table_kw,
+                        load_kw=None,
+                        grid_kw=None,
+                        timestamp_utc=datetime.now(tz=timezone.utc).isoformat(),
+                        source="table-current-power-forced",
+                        raw_excerpt=f"{self.plant_name}: Current Power {table_kw} kW",
+                    )
 
                 # Some tenant pages expose reliable "Current Power" in list tables before opening a plant.
                 pre_table_kw = self._extract_current_power_from_table(page)
@@ -1025,7 +1027,10 @@ class FusionSolarScraper:
             return Number.isFinite(num) ? num : null;
           };
 
+          const elnet = plantName === 'elnet biomasa.gr';
           const exactMatches = rows.filter((row) => {
+            if (elnet) return Array.from(row.querySelectorAll('td, td a, td span'))
+              .some(el => norm(el.textContent) === plantName);
             const t = norm(row.textContent || '');
             return !plantName || t.includes(plantName);
           });
@@ -1042,21 +1047,37 @@ class FusionSolarScraper:
 
           // Preferred: resolve the "Current Power" column index from table headers.
           const table = row.closest('table');
-          const headers = table
-            ? Array.from(table.querySelectorAll('thead th, tr th'))
+          const headerRoot = elnet && table
+            ? (table.closest('.ant-table, .el-table') || table) : table;
+          const headers = headerRoot
+            ? Array.from(headerRoot.querySelectorAll('thead th, tr th'))
             : [];
           let currentPowerIdx = -1;
           for (let i = 0; i < headers.length; i++) {
-            const htxt = norm(headers[i].textContent || '');
-            if (htxt.includes('current power')) {
+            const htxt = norm(headers[i].textContent || '').replace(/\\s+/g, ' ');
+            if (htxt.includes('current power') || (elnet && /puterea? (curent|activ)[ăa]/.test(htxt))) {
               currentPowerIdx = i;
               break;
             }
           }
           if (currentPowerIdx >= 0 && currentPowerIdx < cells.length) {
-            const v = parseNum(cells[currentPowerIdx].textContent || '');
+            const cell = cells[currentPowerIdx].textContent || '';
+            if (elnet) {
+              const header = norm(headers[currentPowerIdx].textContent);
+              if (!/kw\\b/i.test(header + ' ' + cell) || /mwh?|kwh|%/i.test(header)) return null;
+              // Preserve sub-kW decimals and reject other units or unrelated quantities.
+              const raw = norm(cell).replace(/\\s+/g, '').replace(/kw$/, '');
+              const ro = header.includes('putere');
+              const value = ro ? raw.replace(/\\./g, '').replace(',', '.') : raw.replace(/,/g, '');
+              const pattern = ro ? /^(?:\\d+|\\d{1,3}(?:\\.\\d{3})+)(?:,\\d+)?$/
+                                 : /^(?:\\d+|\\d{1,3}(?:,\\d{3})+)(?:\\.\\d+)?$/;
+              return pattern.test(raw) && Number.isFinite(Number(value)) ? Number(value) : null;
+            }
+            const v = parseNum(cell);
             if (v !== null && v >= 0) return v;
           }
+
+          if (elnet) return null;
 
           // Header-independent approach: first numeric cell after battery/status columns often holds current power.
           // Prefer explicit kW-like value from row.
