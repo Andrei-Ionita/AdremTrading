@@ -161,6 +161,33 @@ class FusionSolarAuthenticationTests(unittest.TestCase):
             overview.assert_not_called()
             self.assertEqual(context.close.call_count, 3)
 
+    def test_elnet_opens_list_view_and_uses_its_split_header(self):
+        scraper = self.scraper(plant_name='Elnet Biomasa.GR')
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                page.set_content("""
+                    <table><tr><th>Active power (kW)</th></tr><tr><td>999</td></tr></table>
+                    <script>
+                    window.onhashchange = () => {
+                      if (location.hash !== '#/home/list') return;
+                      document.body.insertAdjacentHTML('beforeend', `
+                        <div class="dpdesign-table">
+                          <table><thead><tr><th>Plant Name</th><th>Capacity (kWp)</th>
+                            <th>Current Power (kW)</th></tr></thead></table>
+                          <table><tbody><tr><td>Elnet Biomasa.GR</td><td>3,123.120</td>
+                            <td>212.52</td></tr></tbody></table>
+                        </div>`);
+                    };
+                    </script>
+                """)
+                self.assertEqual(scraper._extract_current_power_with_plants_fallback(page), 212.52)
+                page.locator('.dpdesign-table th').last.evaluate("e => e.textContent = 'Yield (kWh)'")
+                self.assertIsNone(scraper._extract_current_power_from_table(page))
+            finally:
+                browser.close()
+
     def test_elnet_table_requires_matching_plant_and_current_power_column(self):
         scraper = self.scraper(plant_name='Elnet Biomasa.GR')
         with sync_playwright() as pw:

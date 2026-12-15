@@ -421,6 +421,18 @@ class FusionSolarScraper:
         return self._extract_current_power_from_table(page)
 
     def _open_plants_page(self, page) -> None:
+        if self._force_table_current_power():
+            # Saved sessions reopen the station overview. "Plants" is a management
+            # menu. Home > List View contains the plant-level Current Power column.
+            page.evaluate("() => { location.hash = '#/home/list'; }")
+            try:
+                page.locator("table tbody").get_by_text(
+                    re.compile(rf"^\s*{re.escape(self.plant_name.strip())}\s*$", re.I)
+                ).first.wait_for(state="visible", timeout=15_000)
+            except PlaywrightTimeoutError:
+                pass  # The caller retries extraction and rejects missing plant data.
+            return
+
         nav_candidates = (
             page.get_by_role("link", name=re.compile(r"^\s*Plants\s*$", re.I)),
             page.get_by_role("link", name=re.compile(r"^\s*Centrale\s*$", re.I)),
@@ -1048,7 +1060,7 @@ class FusionSolarScraper:
           // Preferred: resolve the "Current Power" column index from table headers.
           const table = row.closest('table');
           const headerRoot = elnet && table
-            ? (table.closest('.ant-table, .el-table') || table) : table;
+            ? (table.closest('.dpdesign-table, .ant-table, .el-table') || table) : table;
           const headers = headerRoot
             ? Array.from(headerRoot.querySelectorAll('thead th, tr th'))
             : [];
