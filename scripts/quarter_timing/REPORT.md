@@ -74,8 +74,9 @@ so that file cannot establish what the desk used for those intervals.
 On a regular winter day, 12:00–12:15 CET ends at 12:15 CET, trading
 interval **49**. The same instant is 11:15 UTC and 13:15 Bucharest.
 The trading workbook adds four quarters to select Bucharest key **53**.
-The dashboard shows the CET/CEST end and trading interval. Excel keeps
-the Bucharest lookup convention expected by that workbook.
+The forecast dashboard and both portfolio exports use Bucharest time
+(EET/EEST). Solcast period ends convert to Bucharest time on input.
+UTC timestamps distinguish repeated local times when the clocks change.
 
 The first quarter ends at 00:15. An end at 00:00 closes the preceding
 delivery day. Count elapsed quarters in the relevant timezone to handle
@@ -99,8 +100,8 @@ workbook establishes the consumer convention. Later workbooks were unavailable.
 [The offline trace](trace_export.py) sent synthetic weather through all 22
 active generators, replacing trained models with a predictor that returns
 distinct energy markers. The shared export produced 24 columns including
-the two derived sites. The 12:15 CET marker appeared under trading quarter
-49 on the dashboard and Bucharest key 53 in the Excel round trip. A separate
+the two derived sites. The 12:15 CET marker appeared under Bucharest quarter
+53 on both the dashboard and the Excel round trip. A separate
 marker ending at 12:15 Bucharest kept model feature 50 and exported under
 Bucharest quarter 49, trading quarter 45.
 

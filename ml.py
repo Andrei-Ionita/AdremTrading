@@ -17,6 +17,7 @@ import pytz
 from dotenv import load_dotenv
 import json
 from io import BytesIO
+from portfolio_export import trading_view
 
 from elnet_intraday import (
 	ElnetIntradayError,
@@ -2720,76 +2721,57 @@ def predicting_rest_of_day(interval, data, model):
 	data.loc[data['Interval'] == interval, 'Productie'] = preds_interval
 	return data
 
+def _aurora_times(values):
+	"""Interpret unzoned Aurora uploads as Bucharest time, as in the portal reader."""
+	from forecast_time import LOCAL_TIMEZONE
+	# A CSV spanning the autumn clock change can have two different UTC offsets.
+	stamps = [pd.Timestamp(value) for value in values]
+	if any(pd.isna(value) for value in stamps):
+		raise ValueError("Aurora timestamps must be present.")
+	aware = {value.tzinfo is not None for value in stamps}
+	if len(aware) > 1:
+		raise ValueError("Aurora timestamps mix local and offset-aware values.")
+	if True in aware:
+		local = pd.to_datetime(stamps, utc=True).tz_convert(LOCAL_TIMEZONE)
+	else:
+		local = pd.DatetimeIndex(stamps).tz_localize(LOCAL_TIMEZONE, ambiguous="infer", nonexistent="raise")
+	return pd.Series(local, index=values.index, name=values.name)
+
+
+def _intraday_weather(future_path, past_path):
+	"""Keep the forecast on overlapping ends and preserve both autumn hours."""
+	from forecast_time import solcast_times
+	parts = []
+	for path in (future_path, past_path):
+		frame = pd.read_csv(path)
+		frame["Timestamp"] = solcast_times(frame["period_end"])
+		parts.append(frame)
+	data = pd.concat(parts, ignore_index=True).drop_duplicates("Timestamp").sort_values("Timestamp")
+	data = data.rename(columns={"ghi": "Radiatie", "air_temp": "Temperatura", "cloud_opacity": "Nori",
+	                            "dewpoint_temp": "Dewpoint", "relative_humidity": "Umiditate"})
+	# This is a trained model feature. Delivery labels are computed separately.
+	data["Interval"] = data.Timestamp.dt.hour * 4 + data.Timestamp.dt.minute // 15 + 1
+	data["Month"] = data.Timestamp.dt.month
+	return data[["Timestamp", "Interval", "Temperatura", "Nori", "Radiatie", "Dewpoint", "Umiditate", "Month"]]
+
+
+def _show_aurora_readings(readings):
+	local = readings.Timestamp.dt.strftime("%Y-%m-%d %H:%M %Z")
+	st.dataframe(readings.assign(Timestamp=local))
+
+
+def _intraday_inputs(real_time_data, future_path, past_path):
+	weather = _intraday_weather(future_path, past_path)
+	readings = real_time_data.assign(Timestamp=_aurora_times(real_time_data["Timestamp"]))
+	st.dataframe(trading_view(weather.rename(columns={"Timestamp": "Data"})))
+	_show_aurora_readings(readings)
+	merged = readings.merge(weather, on="Timestamp", how="inner", validate="many_to_one")
+	return merged.rename(columns={"Energy_MWh": "Productie"})
+
+
 def predicting_exporting_Imperial_Intraday_15min(real_time_data):
-	# Creating the forecast_dataset df
-	weather_data_future = pd.read_csv('./Imperial/Solcast/Jucu_15min.csv')
-	# Convert the 'period_end' column to datetime, handling errors
-	weather_data_future['period_end'] = pd.to_datetime(weather_data_future['period_end'], errors='coerce', format='%Y-%m-%dT%H:%M:%SZ')
-
-	# Drop any rows with NaT in 'period_end'
-	weather_data_future.dropna(subset=['period_end'], inplace=True)
-
-	# Shift the 'period_end' column by 3 hours
-	weather_data_future['period_end'] = weather_data_future['period_end'] + pd.Timedelta(hours=2)
-
-	# Creating the Interval column
-	weather_data_future['Interval'] = weather_data_future.period_end.dt.hour * 4 + weather_data_future.period_end.dt.minute // 15 + 1
-
-	weather_data_future.rename(columns={'period_end': 'Timestamp', 'ghi': 'Radiatie', "air_temp": "Temperatura", "cloud_opacity": "Nori", "azimuth": "Azimuth", "zenith": "Zenith", "dewpoint_temp": "Dewpoint", "relative_humidity": "Umiditate"}, inplace=True)
-
-	weather_data_future["Month"] = weather_data_future.Timestamp.dt.month
-
-	weather_data_future = weather_data_future[["Timestamp", "Interval", "Temperatura", "Nori", "Radiatie", "Dewpoint", "Umiditate", "Month"]]
-
-	# Data Engineering for the past weather data
-	weather_data_past = pd.read_csv('./Imperial/Solcast/Jucu_15min_past.csv')
-	# Convert the 'period_end' column to datetime, handling errors
-	weather_data_past['period_end'] = pd.to_datetime(weather_data_past['period_end'], errors='coerce', format='%Y-%m-%dT%H:%M:%SZ')
-
-	# Drop any rows with NaT in 'period_end'
-	weather_data_past.dropna(subset=['period_end'], inplace=True)
-
-	# Shift the 'period_end' column by 2 hours
-	weather_data_past['period_end'] = weather_data_past['period_end'] + pd.Timedelta(hours=1)
-
-	# Rename 'Data' column to 'Timestamp' for consistency
-	weather_data_past.rename(columns={'period_end': 'Timestamp', 'ghi': 'Radiatie', "air_temp": "Temperatura", "cloud_opacity": "Nori", "azimuth": "Azimuth", "zenith": "Zenith", "dewpoint_temp": "Dewpoint", "relative_humidity": "Umiditate"}, inplace=True)
-
-	# Creating the Interval column
-	weather_data_past['Interval'] = weather_data_past.Timestamp.dt.hour * 4 + weather_data_past.Timestamp.dt.minute // 15 + 1
-
-	weather_data_past['Month'] = weather_data_past.Timestamp.dt.month
-
-	# Reorder the columns
-	weather_data_past = weather_data_past[["Timestamp", "Interval", "Temperatura", "Nori", "Radiatie", "Dewpoint", "Umiditate", "Month"]]
-
-	# Concatenating the two weather datasets
-	# Ensure 'Timestamp' column in weather_data_future is in datetime format
-	weather_data_future['Timestamp'] = pd.to_datetime(weather_data_future['Timestamp'])
-
-	# Concatenate dataframes
-	weather_data = pd.concat([weather_data_future, weather_data_past], ignore_index=True)
-
-	# Step 2: Sort the DataFrame by 'Timestamp' in ascending order
-	weather_data.sort_values('Timestamp', inplace=True)
-
-	# Step 3: Remove duplicates - assuming you want to keep the first occurrence of each 'Timestamp'
-	weather_data.drop_duplicates(subset='Timestamp', keep='first', inplace=True)
-
-	st.dataframe(weather_data)
-
-	st.dataframe(real_time_data)
-
-	# Convert the 'Timestamp' column to timezone-naive datetime objects
-	real_time_data['Timestamp'] = pd.to_datetime(real_time_data['Timestamp']).dt.tz_localize(None)
-
-	# Merge datasets on the 'Timestamp' column
-	forecast_dataset = pd.merge(real_time_data, weather_data, on='Timestamp', how='inner')
-
-	forecast_dataset.rename(columns={'Energy_MWh': 'Productie'}, inplace=True)
-
-	st.dataframe(forecast_dataset)
-
+	forecast_dataset = _intraday_inputs(real_time_data, "./Imperial/Solcast/Jucu_15min.csv", "./Imperial/Solcast/Jucu_15min_past.csv")
+	st.dataframe(trading_view(forecast_dataset.rename(columns={"Timestamp": "Data"})))
 	dataset = forecast_dataset.copy()
 
 	# Find the last interval with real production data 
@@ -2804,7 +2786,7 @@ def predicting_exporting_Imperial_Intraday_15min(real_time_data):
 	st.text("This is the forecast dataset after predictions:")
 
 	forecast_dataset.loc[forecast_dataset['Radiatie'] == 0, 'Productie'] = 0
-	st.dataframe(forecast_dataset)
+	st.dataframe(trading_view(forecast_dataset.rename(columns={"Timestamp": "Data"})))
 
 	preds = forecast_dataset.Productie.values
 	preds = np.nan_to_num(preds, nan=0)
@@ -2828,7 +2810,7 @@ def predicting_exporting_Imperial_Intraday_15min(real_time_data):
 			worksheet.write(row, col + 2, value, decimal_format)
 			row +=1
 	row = 1
-	for data, interval in zip(dataset.Timestamp, dataset.Interval):
+	for data, interval in zip(dataset.Timestamp.dt.tz_localize(None), dataset.Interval):
 		worksheet.write(row, col + 0, data, date_format)
 		worksheet.write(row, col + 1, interval)
 		row +=1
@@ -2869,75 +2851,8 @@ def predicting_exporting_Imperial_Intraday_15min(real_time_data):
 	return dataset
 
 def predicting_exporting_Astro_Intraday_15min(real_time_data):
-	# Creating the forecast_dataset df
-	weather_data_future = pd.read_csv('./Astro/Solcast/Luna_15min.csv')
-	# Convert the 'period_end' column to datetime, handling errors
-	weather_data_future['period_end'] = pd.to_datetime(weather_data_future['period_end'], errors='coerce', format='%Y-%m-%dT%H:%M:%SZ')
-
-	# Drop any rows with NaT in 'period_end'
-	weather_data_future.dropna(subset=['period_end'], inplace=True)
-
-	# Shift the 'period_end' column by 3 hours
-	weather_data_future['period_end'] = weather_data_future['period_end'] + pd.Timedelta(hours=3)
-
-	# Creating the Interval column
-	weather_data_future['Interval'] = weather_data_future.period_end.dt.hour * 4 + weather_data_future.period_end.dt.minute // 15 + 1
-
-	weather_data_future.rename(columns={'period_end': 'Timestamp', 'ghi': 'Radiatie', "air_temp": "Temperatura", "cloud_opacity": "Nori", "azimuth": "Azimuth", "zenith": "Zenith", "dewpoint_temp": "Dewpoint", "relative_humidity": "Umiditate"}, inplace=True)
-
-	weather_data_future["Month"] = weather_data_future.Timestamp.dt.month
-
-	weather_data_future = weather_data_future[["Timestamp", "Interval", "Temperatura", "Nori", "Radiatie", "Dewpoint", "Umiditate", "Month"]]
-
-	# Data Engineering for the past weather data
-	weather_data_past = pd.read_csv('./Astro/Solcast/Luna_15min_past.csv')
-	# Convert the 'period_end' column to datetime, handling errors
-	weather_data_past['period_end'] = pd.to_datetime(weather_data_past['period_end'], errors='coerce', format='%Y-%m-%dT%H:%M:%SZ')
-
-	# Drop any rows with NaT in 'period_end'
-	weather_data_past.dropna(subset=['period_end'], inplace=True)
-
-	# Shift the 'period_end' column by 2 hours
-	weather_data_past['period_end'] = weather_data_past['period_end'] + pd.Timedelta(hours=1)
-
-	# Rename 'Data' column to 'Timestamp' for consistency
-	weather_data_past.rename(columns={'period_end': 'Timestamp', 'ghi': 'Radiatie', "air_temp": "Temperatura", "cloud_opacity": "Nori", "azimuth": "Azimuth", "zenith": "Zenith", "dewpoint_temp": "Dewpoint", "relative_humidity": "Umiditate"}, inplace=True)
-
-	# Creating the Interval column
-	weather_data_past['Interval'] = weather_data_past.Timestamp.dt.hour * 4 + weather_data_past.Timestamp.dt.minute // 15 + 1
-
-	weather_data_past['Month'] = weather_data_past.Timestamp.dt.month
-
-	# Reorder the columns
-	weather_data_past = weather_data_past[['Timestamp', "Interval", "Temperatura", "Nori", "Radiatie", "Dewpoint", "Umiditate", "Month"]]
-
-	# Concatenating the two weather datasets
-	# Ensure 'Timestamp' column in weather_data_future is in datetime format
-	weather_data_future['Timestamp'] = pd.to_datetime(weather_data_future['Timestamp'])
-
-	# Concatenate dataframes
-	weather_data = pd.concat([weather_data_future, weather_data_past], ignore_index=True)
-
-	# Step 2: Sort the DataFrame by 'Timestamp' in ascending order
-	weather_data.sort_values('Timestamp', inplace=True)
-
-	# Step 3: Remove duplicates - assuming you want to keep the first occurrence of each 'Timestamp'
-	weather_data.drop_duplicates(subset='Timestamp', keep='first', inplace=True)
-
-	st.dataframe(weather_data)
-
-	st.dataframe(real_time_data)
-
-	# Convert the 'Timestamp' column to timezone-naive datetime objects
-	real_time_data['Timestamp'] = pd.to_datetime(real_time_data['Timestamp']).dt.tz_localize(None)
-
-	# Merge datasets on the 'Timestamp' column
-	forecast_dataset = pd.merge(real_time_data, weather_data, on='Timestamp', how='inner')
-
-	forecast_dataset.rename(columns={'Energy_MWh': 'Productie'}, inplace=True)
-
-	st.dataframe(forecast_dataset)
-
+	forecast_dataset = _intraday_inputs(real_time_data, "./Astro/Solcast/Luna_15min.csv", "./Astro/Solcast/Luna_15min_past.csv")
+	st.dataframe(trading_view(forecast_dataset.rename(columns={"Timestamp": "Data"})))
 	dataset = forecast_dataset.copy()
 
 	# Find the last interval with real production data 
@@ -2952,7 +2867,7 @@ def predicting_exporting_Astro_Intraday_15min(real_time_data):
 	
 	forecast_dataset.loc[forecast_dataset['Radiatie'] == 0, 'Productie'] = 0
 	st.text("This is the final dataframe:")
-	st.dataframe(forecast_dataset)
+	st.dataframe(trading_view(forecast_dataset.rename(columns={"Timestamp": "Data"})))
 	preds = forecast_dataset.Productie.values
 	preds = np.nan_to_num(preds, nan=0)
 	st.write(preds)
@@ -2975,7 +2890,7 @@ def predicting_exporting_Astro_Intraday_15min(real_time_data):
 			worksheet.write(row, col + 2, value, decimal_format)
 			row +=1
 	row = 1
-	for data, interval in zip(dataset.Timestamp, dataset.Interval):
+	for data, interval in zip(dataset.Timestamp.dt.tz_localize(None), dataset.Interval):
 		worksheet.write(row, col + 0, data, date_format)
 		worksheet.write(row, col + 1, interval)
 		row +=1
@@ -3436,14 +3351,8 @@ def predicting_exporting_RES(interval_from, interval_to, limitation_percentage):
 def predicting_exporting_RES_15min(interval_from, interval_to, limitation_percentage):
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./RES Energy/Solcast/Mihai_Bravu_15min.csv')
-	# Convert the 'period_end' column to datetime, handling errors
-	df['period_end'] = pd.to_datetime(df['period_end'], errors='coerce', format='%Y-%m-%dT%H:%M:%SZ')
-
-	# Drop any rows with NaT in 'period_end'
-	df.dropna(subset=['period_end'], inplace=True)
-
-	# Shift the 'period_end' column by 2 hours
-	df['period_end'] = df['period_end'] + pd.Timedelta(hours=2)
+	from forecast_time import solcast_times
+	df["period_end"] = solcast_times(df["period_end"]).dt.tz_localize(None)
 
 	# Creating the Interval column
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -4529,14 +4438,8 @@ def predicting_exporting_Horeco(interval_from, interval_to, limitation_percentag
 def predicting_exporting_3D_Steel_15min(interval_from, interval_to, limitation_percentage):
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./3D_Steel/Solcast/Prahova_15min.csv')
-	# Convert the 'period_end' column to datetime, handling errors
-	df['period_end'] = pd.to_datetime(df['period_end'], errors='coerce', format='%Y-%m-%dT%H:%M:%SZ')
-
-	# Drop any rows with NaT in 'period_end'
-	df.dropna(subset=['period_end'], inplace=True)
-
-	# Shift the 'period_end' column by 2 hours
-	df['period_end'] = df['period_end'] + pd.Timedelta(hours=2)
+	from forecast_time import solcast_times
+	df["period_end"] = solcast_times(df["period_end"]).dt.tz_localize(None)
 
 	# Creating the Interval column
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -4554,7 +4457,6 @@ def predicting_exporting_3D_Steel_15min(interval_from, interval_to, limitation_p
 	df["is_dark"] = (df[IRR_COL] <= 0).astype(int)
 	dataset = df.copy()
 	forecast_dataset = dataset[["Interval","Temperatura", "Nori", "Radiatie", "Month", "is_dark"]]
-	st.write(forecast_dataset)
 	preds = xgb_loaded.predict(forecast_dataset.values)
 	today = datetime.now()
 	if today.month == 3:
@@ -5973,14 +5875,8 @@ def predicting_exporting_Anto_15min(interval_from, interval_to, limitation_perce
 def predicting_exporting_Motif_15min(interval_from, interval_to, limitation_percentage):
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./Motif/Solcast/Varfu_Campului_15min.csv')
-	# Convert the 'period_end' column to datetime, handling errors
-	df['period_end'] = pd.to_datetime(df['period_end'], errors='coerce', format='%Y-%m-%dT%H:%M:%SZ')
-
-	# Drop any rows with NaT in 'period_end'
-	df.dropna(subset=['period_end'], inplace=True)
-
-	# Shift the 'period_end' column by 2 hours
-	df['period_end'] = df['period_end'] + pd.Timedelta(hours=3)
+	from forecast_time import solcast_times
+	df["period_end"] = solcast_times(df["period_end"]).dt.tz_localize(None)
 
 	# Creating the Interval column
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -6848,6 +6744,7 @@ def render_consumption_forecast():
 
 def render_production_forecast():
 	st.write("Production Forecast Section")
+	st.caption("Quarter-hour tables use delivery ends in Bucharest time (EET/EEST).")
 
 	# Allow the user to choose between Consumption and Production
 	PVPP = st.radio("Choose PVPP:", options=["Kahraman", "Astro", "Imperial", "SunEnergy", "SolarEnergy", "Elnet", "Horeco", "3D Steel", "Dragosel", "GESS", "NRG", "Sun Grow Lucia", "Photovoltaic Energy Project", "MM_MV", "Primaria Rosiori", "Necaluxan", "Adrem", "Anto", "Motif", "Ferma", "HNG"], index=None)
@@ -6892,7 +6789,7 @@ def render_production_forecast():
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
 			# check_file_sync(file_path, access_token)
-			st.dataframe(predicting_exporting_Kahraman_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_Kahraman_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './Kahraman/Results_Production_Kahraman_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -6952,7 +6849,7 @@ def render_production_forecast():
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
 			# check_file_sync(file_path, access_token)
-			st.dataframe(predicting_exporting_SunEnergy_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_SunEnergy_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './PC SunEnergy/Results_Production_SunEnergy_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -7012,7 +6909,7 @@ def render_production_forecast():
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
 			# check_file_sync(file_path, access_token)
-			st.dataframe(predicting_exporting_SolarEnergy_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_SolarEnergy_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './Solar Energy Ulmeni/Results_Production_SolarEnergy_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -7072,7 +6969,7 @@ def render_production_forecast():
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
 			# check_file_sync(file_path, access_token)
-			st.dataframe(predicting_exporting_Elnet_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_Elnet_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './Elnet/Results_Production_Elnet_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -7104,7 +7001,7 @@ def render_production_forecast():
 				if df_elnet_intraday.empty:
 					st.info("No remaining Elnet intervals are available for today.")
 				else:
-					st.dataframe(df_elnet_intraday)
+					st.dataframe(trading_view(df_elnet_intraday))
 					st.success("Elnet intraday forecast ready")
 					excel_buffer = BytesIO()
 					df_elnet_intraday.to_excel(
@@ -7159,7 +7056,7 @@ def render_production_forecast():
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
 			# check_file_sync(file_path, access_token)
-			st.dataframe(predicting_exporting_Horeco_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_Horeco_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './Horeco/Results_Production_Horeco_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -7194,7 +7091,7 @@ def render_production_forecast():
 					horeco_display = df_horeco_id.rename(
 						columns={"Last_Productie": "Last_Productie_MWh"}
 					)
-					st.dataframe(horeco_display, hide_index=True, use_container_width=True)
+					st.dataframe(trading_view(horeco_display), hide_index=True, use_container_width=True)
 					with open(HORECO_INTRADAY_RESULTS_PATH, "rb") as f:
 						excel_data = f.read()
 					st.download_button(
@@ -7244,7 +7141,7 @@ def render_production_forecast():
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
 			# check_file_sync(file_path, access_token)
-			st.dataframe(predicting_exporting_3D_Steel_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_3D_Steel_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './3D_Steel/Results_Production_3D_Steel_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -7304,7 +7201,7 @@ def render_production_forecast():
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
 			# check_file_sync(file_path, access_token)
-			st.dataframe(predicting_exporting_Dragosel_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_Dragosel_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './Dragosel/Results_Production_Dragosel_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -7343,7 +7240,7 @@ def render_production_forecast():
 		if st.button("Submit"):
 			# Fetching the Solcast data
 			fetching_GESS_data_15min()
-			st.dataframe(predicting_exporting_GESS_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_GESS_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './GESS/Results_Production_GESS_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -7382,7 +7279,7 @@ def render_production_forecast():
 		if st.button("Submit"):
 			# Fetching the Solcast data
 			fetching_NRG_data_15min()
-			st.dataframe(predicting_exporting_NRG_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_NRG_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './NRG/Results_Production_NRG_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -7421,7 +7318,7 @@ def render_production_forecast():
 		if st.button("Submit"):
 			# Fetching the Solcast data
 			fetching_Sun_Grow_Lucia_data_15min()
-			st.dataframe(predicting_exporting_Sun_Grow_Lucia_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_Sun_Grow_Lucia_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './Sun_Grow_Lucia/Results_Production_Sun_Grow_Lucia_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -7460,7 +7357,7 @@ def render_production_forecast():
 		if st.button("Submit"):
 			# Fetching the Solcast data
 			fetching_Photovoltaic_Energy_Project_data_15min()
-			st.dataframe(predicting_exporting_Photovoltaic_Energy_Project_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_Photovoltaic_Energy_Project_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './Photovoltaic_Energy_Project/Results_Production_Photovoltaic_Energy_Project_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -7499,7 +7396,7 @@ def render_production_forecast():
 		if st.button("Submit"):
 			# Fetching the Solcast data
 			fetching_MM_MV_data_15min()
-			st.dataframe(predicting_exporting_MM_MV_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_MM_MV_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './MM_MV/Results_Production_MM_MV_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -7538,7 +7435,7 @@ def render_production_forecast():
 		if st.button("Submit"):
 			# Fetching the Solcast data
 			fetching_Rosiori_data_15min()
-			st.dataframe(predicting_exporting_Rosiori_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_Rosiori_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './Rosiori/Results_Production_Rosiori_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -7577,7 +7474,7 @@ def render_production_forecast():
 		if st.button("Submit"):
 			# Fetching the Solcast data
 			fetching_Necaluxan_data_15min()
-			st.dataframe(predicting_exporting_Necaluxan_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_Necaluxan_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './Necaluxan/Results_Production_Necaluxan_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -7616,7 +7513,7 @@ def render_production_forecast():
 		if st.button("Submit"):
 			# Fetching the Solcast data
 			fetching_Adrem_data_15min()
-			st.dataframe(predicting_exporting_Adrem_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_Adrem_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './Adrem/Results_Production_Adrem_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -7655,7 +7552,7 @@ def render_production_forecast():
 		if st.button("Submit"):
 			# Fetching the Solcast data
 			fetching_Anto_data_15min()
-			st.dataframe(predicting_exporting_Anto_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_Anto_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './Anto/Results_Production_Anto_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -7694,7 +7591,7 @@ def render_production_forecast():
 		if st.button("Submit"):
 			# Fetching the Solcast data
 			fetching_Motif_data_15min()
-			st.dataframe(predicting_exporting_Motif_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_Motif_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './Motif/Results_Production_Motif_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -7733,7 +7630,7 @@ def render_production_forecast():
 		if st.button("Submit"):
 			# Fetching the Solcast data
 			fetching_Ferma_data_15min()
-			st.dataframe(predicting_exporting_Ferma_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_Ferma_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './Ferma/Results_Production_Ferma_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -7772,7 +7669,7 @@ def render_production_forecast():
 		if st.button("Submit"):
 			# Fetching the Solcast data
 			fetching_Ferma_data_15min()
-			st.dataframe(predicting_exporting_HNG_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_HNG_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './HNG/Results_Production_HNG_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -7806,7 +7703,7 @@ def render_production_forecast():
 				except Exception as exc:
 					st.error(f"HNG DAM forecast failed: {exc}")
 				else:
-					st.dataframe(df_hng_dam)
+					st.dataframe(trading_view(df_hng_dam))
 					with open(file_path, "rb") as f:
 						excel_data = f.read()
 					b64 = base64.b64encode(excel_data).decode()
@@ -7833,7 +7730,7 @@ def render_production_forecast():
 						hng_display = df_hng_id.drop(
 							columns=["Last_Power_MW"], errors="ignore"
 						).rename(columns={"Last_Productie": "Last_Productie_MWh"})
-						st.dataframe(hng_display, hide_index=True, use_container_width=True)
+						st.dataframe(trading_view(hng_display), hide_index=True, use_container_width=True)
 						excel_buffer = BytesIO()
 						df_hng_id.to_excel(
 							excel_buffer,
@@ -8111,7 +8008,7 @@ def render_production_forecast():
 					 </a> 
 					 """
 				st.markdown(button_html, unsafe_allow_html=True)
-			st.dataframe(predicting_exporting_Astro_15min(interval_from, interval_to, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_Astro_15min(interval_from, interval_to, limitation_percentage)))
 			with open("./Astro/Results_Production_Astro_xgb_15min.xlsx", "rb") as f:
 				excel_data = f.read()
 
@@ -8138,8 +8035,9 @@ def render_production_forecast():
 				real_time_data = pd.read_csv(uploaded_file, skiprows=4, names=["Timestamp", "Power"])
 			# Process the data (e.g., display first few rows)
 			if real_time_data is not None:
+				real_time_data["Timestamp"] = _aurora_times(real_time_data["Timestamp"])
 				st.write("Uploaded file:")
-				st.write(real_time_data.head())
+				_show_aurora_readings(real_time_data.head())
 				# Do data processing here (e.g., remove timezone, change "--" to 0, convert power to energy, etc.)
 				# Replace '--' with 0 in the 'Power' column
 				real_time_data['Power'] = real_time_data['Power'].replace('--', 0)
@@ -8149,12 +8047,6 @@ def render_production_forecast():
 
 				# Assuming the 'Power' data needs to be in megawatts and currently in watts
 				real_time_data['Power_MW'] = real_time_data['Power'] / 1000000  # Convert W to MW
-
-				# Ensure the 'Timestamp' column is in datetime format
-				real_time_data['Timestamp'] = pd.to_datetime(real_time_data['Timestamp'])
-
-				# Shift the 'Timestamp' column by 2 hours forward
-				real_time_data['Timestamp'] = real_time_data['Timestamp'] + pd.Timedelta(hours=2)
 
 				# Calculate the average of current and next power readings
 				real_time_data['Next_Power_MW'] = real_time_data['Power_MW'].shift(1)  # Shift upwards to get the next reading in the column
@@ -8169,7 +8061,7 @@ def render_production_forecast():
 			else:
 				st.write("Unsupported file format. Please upload a CSV or Excel file.")
 
-			st.dataframe(real_time_data)
+			_show_aurora_readings(real_time_data)
 
 		if st.button("Forecast Real-Time"):
 			fetching_Astro_data_past_15min()
@@ -8229,7 +8121,7 @@ def render_production_forecast():
 			# uploading_onedrive_file(file_path, access_token)
 			# access_token = upload_file_with_retries(file_path)
 			# check_file_sync(file_path, access_token)
-			st.dataframe(predicting_exporting_Imperial_15min(interval_to, interval_from, limitation_percentage))
+			st.dataframe(trading_view(predicting_exporting_Imperial_15min(interval_to, interval_from, limitation_percentage)))
 			file_path = './Imperial/Results_Production_Imperial_xgb_15min.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()
@@ -8272,11 +8164,7 @@ def render_production_forecast():
 				# Assuming the 'Power' data needs to be in megawatts and currently in watts
 				real_time_data['Power_MW'] = real_time_data['Power'] / 1000000  # Convert W to MW
 
-				# Ensure the 'Timestamp' column is in datetime format
-				real_time_data['Timestamp'] = pd.to_datetime(real_time_data['Timestamp'])
-
-				# Shift the 'Timestamp' column by 2 hours forward
-				real_time_data['Timestamp'] = real_time_data['Timestamp'] + pd.Timedelta(hours=2)
+				real_time_data["Timestamp"] = _aurora_times(real_time_data["Timestamp"])
 
 				# Calculate the average of current and next power readings
 				real_time_data['Next_Power_MW'] = real_time_data['Power_MW'].shift(1)  # Shift upwards to get the next reading in the column

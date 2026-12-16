@@ -46,8 +46,8 @@ class PortfolioExportTests(unittest.TestCase):
         path = str(Path('Necaluxan/Results_Production_Necaluxan_xgb_15min.xlsx').resolve())
         self.frames[path] = forecast(local_ends, [0.1, 0.2, 0.3, 0.4])
         view = trading_view(self.frames[path])
-        self.assertEqual(view["Interval (CET/CEST)"].iloc[0], 49)
-        self.assertEqual(view["Delivery end"].iloc[0], "12:15 CET")
+        self.assertEqual(view["Interval"].iloc[0], 53)
+        self.assertEqual(view["Delivery end"].iloc[0], "13:15 EET")
         self.assertEqual(self.frames[path].Interval.iloc[0], 54)
         result = self.build()
         actual_ends = delivery_times(result).tz_convert('Europe/Berlin')
@@ -58,6 +58,7 @@ class PortfolioExportTests(unittest.TestCase):
         write_portfolio_excel(result, buffer)
         buffer.seek(0)
         exported = pd.read_excel(buffer)
+        self.assertEqual(exported.Interval.tolist(), view.Interval.tolist())
         key = f"15.12.2026{49 + 4}"
         self.assertEqual(exported.loc[exported.Lookup == key, 'Prediction_Necaluxan'].item(), 0.1)
         hour = aggregate_hourly_portfolio(result)

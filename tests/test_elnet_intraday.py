@@ -175,7 +175,7 @@ class ElnetProductionTests(unittest.TestCase):
         import portfolio_intraday as portfolio
         from portfolio_export import trading_view
 
-        zone = "Europe/Berlin"
+        zone = "Europe/Bucharest"
         now = pd.Timestamp("2026-12-15 12:20", tz=zone)
         end = pd.Timestamp("2026-12-15 12:15", tz=zone)
         samples = [
@@ -185,8 +185,8 @@ class ElnetProductionTests(unittest.TestCase):
 
         def readings(asset, *, start, end):
             self.assertEqual(asset, "elnet")
-            self.assertEqual(start, pd.Timestamp("2026-12-15 11:00Z"))
-            self.assertEqual(end, pd.Timestamp("2026-12-15 11:15Z"))
+            self.assertEqual(start, pd.Timestamp("2026-12-15 10:00Z"))
+            self.assertEqual(end, pd.Timestamp("2026-12-15 10:15Z"))
             return samples
 
         origin, energy = get_latest_elnet_forecast_origin(now=now, readings_getter=readings)
@@ -203,8 +203,10 @@ class ElnetProductionTests(unittest.TestCase):
             portfolio.ELNET_INTRADAY_CONFIG, baseline, weather, origin, energy, target_start=now,
         )
         first = trading_view(result).iloc[0]
-        self.assertEqual(first["Interval (CET/CEST)"], 51)
-        self.assertEqual(first["Delivery end"], "12:45 CET")
+        self.assertEqual(first["Interval"], 51)
+        self.assertEqual(first["Delivery end"], "12:45 EET")
+        self.assertEqual(first["Forecast origin (Bucharest)"], "2026-12-15 12:15 EET")
+        self.assertNotIn("Forecast_origin_UTC", first)
         self.assertEqual(first.Reference_DAM_Prediction, 0.074)
         self.assertEqual(first.Prediction_DAM, 0.056)
         self.assertEqual(first.Correction_weight, 0.917)

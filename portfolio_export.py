@@ -7,7 +7,7 @@ import pandas as pd
 
 import portfolio_intraday as intraday
 from forecast_time import (
-    QUARTER, baseline_intervals, delivery_days, delivery_intervals, delivery_times, utc_strings,
+    LOCAL_TIMEZONE, QUARTER, baseline_intervals, delivery_days, delivery_intervals, delivery_times, utc_strings,
 )
 from incuba_intraday import ADREM_TO_INCUBA_SCALE, INCUBA_INTRADAY_RESULTS_PATH
 
@@ -132,14 +132,16 @@ def capture_references(previous=None, now=None):
 
 
 def trading_view(frame):
-    """Show trading quarters without exposing the model's internal interval as a market key."""
-    local = delivery_times(frame)
-    ends = local.tz_convert("Europe/Berlin")
-    view = frame.drop(columns=["Interval", "Lookup"], errors="ignore").rename(columns={
-        "Data": "End (Bucharest)", "Forecast_origin": "Forecast origin (Bucharest)",
-    })
+    """Use the same Bucharest delivery day and quarter as the portfolio workbook."""
+    ends = delivery_times(frame)
+    view = frame.drop(columns=["Data", "Data_UTC", "Interval", "Lookup", "Forecast_origin_UTC"],
+                      errors="ignore")
+    if "Forecast_origin_UTC" in frame:
+        origins = pd.to_datetime(frame["Forecast_origin_UTC"], utc=True, format="mixed")
+        view["Forecast_origin"] = origins.dt.tz_convert(LOCAL_TIMEZONE).dt.strftime("%Y-%m-%d %H:%M %Z")
+    view = view.rename(columns={"Forecast_origin": "Forecast origin (Bucharest)"})
     view.insert(0, "Delivery day", delivery_days(ends).date)
-    view.insert(1, "Interval (CET/CEST)", delivery_intervals(ends))
+    view.insert(1, "Interval", delivery_intervals(ends))
     view.insert(2, "Delivery end", ends.strftime("%H:%M %Z"))
     return view
 

@@ -604,7 +604,7 @@ def render_balancing_market_intraday_page():
 		if forecast_requested:
 			from portfolio_export import capture_references
 			st.session_state["dam_references"] = capture_references(st.session_state.get("dam_references"))
-			st.caption("Site tables show delivery ends and trading intervals in CET/CEST. Excel lookup keys use Bucharest time.")
+			st.caption("Delivery ends and intervals use Bucharest time (EET/EEST) in both the tables and Excel downloads.")
 			# Forecasting Astro
 			# Updating the indisponibility, if any
 			result_Astro = render_indisponibility_db_Astro()

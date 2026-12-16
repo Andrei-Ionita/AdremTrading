@@ -72,8 +72,10 @@ def trace():
         with patch("ml.joblib.load", return_value=MarkerModel()):
             inputs = getattr(ml, f"predicting_exporting_{filename}_15min")(1, 24, 0)
         view = trading_view(inputs)
-        assert view["Interval (CET/CEST)"].iloc[53] == 49, suffix
-        assert view["Delivery end"].iloc[53] == "12:15 CET", suffix
+        assert view["Interval"].iloc[49] == 49, suffix
+        assert view["Delivery end"].iloc[49] == "12:15 EET", suffix
+        assert view["Interval"].iloc[53] == 53, suffix
+        assert view["Delivery end"].iloc[53] == "13:15 EET", suffix
         output = pd.read_excel(path / f"Results_Production_{filename}_xgb_15min.xlsx")
         assert delivery_times(output).equals(ends), suffix
 

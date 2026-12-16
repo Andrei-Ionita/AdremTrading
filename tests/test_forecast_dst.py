@@ -30,6 +30,76 @@ def weather(times):
 
 
 class ForecastDstTests(unittest.TestCase):
+    def test_standalone_weather_uses_bucharest_in_both_seasons(self):
+        times = pd.to_datetime(["2026-01-10 10:15Z", "2026-07-10 09:15Z"]).tz_convert("Europe/Bucharest")
+        previous = Path.cwd()
+        with tempfile.TemporaryDirectory() as temp:
+            try:
+                os.chdir(temp)
+                for site, folder, location in (("3D_Steel", "3D_Steel", "Prahova"),
+                                               ("Motif", "Motif", "Varfu_Campului"),
+                                               ("RES", "RES Energy", "Mihai_Bravu")):
+                    with self.subTest(asset=site):
+                        path = Path(folder)
+                        (path / "Solcast").mkdir(parents=True)
+                        (path / "Production").mkdir()
+                        weather(times).to_csv(path / "Solcast" / f"{location}_15min.csv", index=False)
+                        with patch("ml.joblib.load") as load:
+                            load.return_value.predict.return_value = np.array([0.1, 0.2])
+                            result = getattr(ml, f"predicting_exporting_{site}_15min")(1, 24, 0)
+                        self.assertEqual(result.Interval.tolist(), [50, 50])
+                        view = trading_view(result)
+                        self.assertEqual(view.Interval.tolist(), [49, 49])
+                        self.assertEqual(view["Delivery end"].tolist(), ["12:15 EET", "12:15 EEST"])
+            finally:
+                os.chdir(previous)
+
+    def test_intraday_weather_and_aurora_keep_both_repeated_ends(self):
+        ends = pd.to_datetime(["2026-10-25 00:15Z", "2026-10-25 01:15Z"])
+        past = weather(ends)
+        future = weather(ends[1:]).assign(ghi=200.0)
+        meters = pd.DataFrame({"Timestamp": ["2026-10-25T03:15:00+03:00", "2026-10-25T03:15:00+02:00"],
+                               "Energy_MWh": [0.1, 0.2]})
+        with patch("pandas.read_csv", side_effect=[future, past]), patch("ml.st"):
+            merged = ml._intraday_inputs(meters, "forecast", "past")
+        self.assertEqual(merged.Radiatie.tolist(), [100, 200])
+        self.assertEqual(merged.Productie.tolist(), [0.1, 0.2])
+        view = trading_view(merged.rename(columns={"Timestamp": "Data"}))
+        self.assertEqual(view["Delivery end"].tolist(), ["03:15 EEST", "03:15 EET"])
+        self.assertEqual(view.Interval.tolist(), [13, 17])
+
+    def test_aurora_converts_utc_once_and_retains_local_uploads(self):
+        local = ml._aurora_times(pd.Series(["2026-01-10 12:15", "2026-07-10 12:15"]))
+        utc = ml._aurora_times(pd.Series(["2026-01-10 10:15Z", "2026-07-10 09:15Z"]))
+        pd.testing.assert_series_equal(local, utc)
+        pd.testing.assert_series_equal(ml._aurora_times(local), local)
+        with self.assertRaisesRegex(ValueError, "mix local"):
+            ml._aurora_times(pd.Series(["2026-01-10 12:15", "2026-07-10 09:15Z"]))
+
+    def test_manual_aurora_forecasts_match_solcast_and_store_bucharest_ends(self):
+        ends = pd.to_datetime(["2026-07-10 20:30Z", "2026-07-10 20:45Z"])
+        readings = pd.DataFrame({"Timestamp": ends, "Energy_MWh": [0.1, 0.2]})
+        previous = Path.cwd()
+        with tempfile.TemporaryDirectory() as temp:
+            try:
+                os.chdir(temp)
+                for site, location in (("Astro", "Luna"), ("Imperial", "Jucu")):
+                    with self.subTest(asset=site):
+                        folder = Path(site) / "Solcast"
+                        folder.mkdir(parents=True)
+                        weather(ends[:1]).to_csv(folder / f"{location}_15min_past.csv", index=False)
+                        weather(ends[1:]).to_csv(folder / f"{location}_15min.csv", index=False)
+                        with (patch("ml.st") as ui, patch("ml.joblib.load") as load, patch("builtins.print")):
+                            load.return_value.predict.return_value = np.array([0.3])
+                            getattr(ml, f"predicting_exporting_{site}_Intraday_15min")(readings)
+                        displayed = ui.dataframe.call_args.args[0]
+                        self.assertEqual(displayed["Delivery end"].tolist(), ["23:30 EEST", "23:45 EEST"])
+                        self.assertEqual(displayed.Interval.tolist(), [94, 95])
+                        saved = pd.read_excel(Path(site) / f"Results_Production_{site}_xgb_intraday_15min.xlsx")
+                        self.assertEqual(saved.Data.tolist(), ends.tz_convert("Europe/Bucharest").tz_localize(None).tolist())
+            finally:
+                os.chdir(previous)
+
     def test_all_generators_keep_each_real_interval_and_use_local_clock(self):
         times = pd.date_range("2026-10-25", "2026-10-26", freq="15min",
                               tz="Europe/Bucharest", inclusive="left")
@@ -89,13 +159,15 @@ class ForecastDstTests(unittest.TestCase):
                     self.assertEqual(reread.Interval.tolist(), output.Interval.tolist())
                     self.assertFalse(reread.Lookup.duplicated().any())
 
-    def test_trading_view_counts_actual_cet_quarters_through_midnight(self):
+    def test_trading_view_counts_bucharest_quarters_through_midnight(self):
         for day, count in (("2026-03-29", 92), ("2026-10-25", 100), ("2026-12-31", 96)):
             with self.subTest(day=day):
-                midnight = pd.Timestamp(day, tz="Europe/Berlin")
+                midnight = pd.Timestamp(day, tz="Europe/Bucharest")
                 ends = pd.date_range(midnight, midnight + pd.DateOffset(days=1), freq="15min", inclusive="right")
-                view = trading_view(baseline(ends.tz_convert("Europe/Bucharest")))
-                self.assertEqual(view["Interval (CET/CEST)"].tolist(), list(range(1, count + 1)))
+                view = trading_view(baseline(ends))
+                self.assertEqual(view["Interval"].tolist(), list(range(1, count + 1)))
+                self.assertEqual(view["Delivery end"].tolist(), ends.strftime("%H:%M %Z").tolist())
+                self.assertNotIn("Data_UTC", view)
                 self.assertTrue(view["Delivery day"].eq(midnight.date()).all())
                 self.assertTrue(view["Delivery end"].is_unique)
 
