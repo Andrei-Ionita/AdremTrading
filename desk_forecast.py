@@ -4,16 +4,9 @@ The dashboard compares, on the quarter-hours still open for intraday trading, th
 production forecast with what is notified. It reads one table, `desk_forecast`: per plant and
 delivery quarter-hour the forecast before and after the meter correction, in MW.
 
-Two steps, in the two services:
-
-  publish_base()         web app, at the end of "Forecast Portfolio". The base forecasts live in
-                         files inside the web container, which the worker cannot see, so each
-                         plant's base forecast and target radiation is saved to PostgreSQL
-                         (`desk_forecast_base`).
-  publish_corrections()  power-reader worker, every two minutes. Applies the existing meter
-                         correction (portfolio_intraday.predict_portfolio_intraday, unchanged) to
-                         the saved base with the newest completed quarter-hour of readings, and
-                         upserts `desk_forecast`.
+Both portfolio buttons save the base and radiation to desk_forecast_base, publish corrections
+and export those very rows. Between exports the power-reader worker refreshes the same forecast
+every two minutes with the latest completed quarter of readings.
 
 A delivery quarter-hour is identified by its END as an instant, so no interval number is shared
 with the dashboard. Energy per quarter-hour (MWh) is published as average power (MW = MWh x 4).
@@ -23,7 +16,8 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from datetime import datetime, timezone
 from functools import partial
 from typing import Callable, Iterable
@@ -34,7 +28,7 @@ import pandas as pd
 
 import portfolio_intraday as intraday
 from forecast_time import (
-    LOCAL_TIMEZONE, QUARTER, delivery_times, local_day_end, round_delivery, solcast_times, utc_strings,
+    LOCAL_TIMEZONE, QUARTER, delivery_intervals, delivery_times, local_day_end, round_delivery, solcast_times, utc_strings,
 )
 from incuba_intraday import (
     ADREM_DAM_RESULTS_PATH, ADREM_TO_INCUBA_SCALE, ADREM_WEATHER_PATH, INCUBA_INTRADAY_RESULTS_PATH,
@@ -73,7 +67,7 @@ INCUBA_DESK_CONFIG = PortfolioIntradayConfig(
     baseline_scale=ADREM_TO_INCUBA_SCALE,
 )
 
-# The plants balancing.refresh_intraday_corrections corrects.
+# The shared set of meter-corrected plants for the desk and Excel.
 PLANTS = (
     DeskPlant("ASTRO", intraday.ASTRO_INTRADAY_CONFIG),
     DeskPlant("IMPERIAL", intraday.IMPERIAL_INTRADAY_CONFIG),
@@ -149,6 +143,7 @@ ON CONFLICT (plant, delivery_end) DO UPDATE SET
     residual_mw = EXCLUDED.residual_mw,
     base_generated_at = EXCLUDED.base_generated_at,
     note = EXCLUDED.note
+WHERE EXCLUDED.run_at >= desk_forecast.run_at
 """
 
 BASE_COLUMNS = ["delivery_end", "prediction_mwh", "ghi", "generated_at"]
@@ -195,7 +190,9 @@ def base_rows(plant: DeskPlant, now=None) -> list[tuple]:
     run_time = _local(now)
     first = round_delivery(run_time, "floor")
     last = local_day_end(run_time) + pd.DateOffset(days=BASE_DAYS_AHEAD)
-    wanted = (ends >= first) & (ends <= last)
+    # Freeze each reference at delivery start. A mid-quarter refresh must
+    # leave the previously issued forecast for that measured quarter intact.
+    wanted = (ends >= first) & (ends <= last) & (ends - QUARTER >= generated)
     ghi = radiation.reindex(ends[wanted]).to_numpy(dtype=float)
     return [
         (config.asset_key, _instant(end), float(value), None if np.isnan(light) else float(light), generated)
@@ -203,7 +200,7 @@ def base_rows(plant: DeskPlant, now=None) -> list[tuple]:
     ]
 
 
-def publish_base(now=None, *, connection=None, plants: Iterable[DeskPlant] = PLANTS
+def publish_base(now=None, *, connection=None, commit=True, plants: Iterable[DeskPlant] = PLANTS
                  ) -> tuple[dict[str, int], dict[str, str]]:
     """Save every plant's base forecast. -> (rows saved per plant, error per plant not saved)."""
     from power_reading.database import _connection_scope
@@ -227,19 +224,32 @@ def publish_base(now=None, *, connection=None, plants: Iterable[DeskPlant] = PLA
             cursor.execute(SCHEMA_SQL)
             if rows:
                 _write_rows(cursor, BASE_UPSERT_SQL, rows)
-        conn.commit()
+        if commit:
+            conn.commit()
     return saved, errors
 
 
-def publish_base_report() -> tuple[str | None, list[str]]:
-    """For the forecast page: (what to say when saved, warnings). Never raises, never shows a
-    database detail."""
-    try:
-        saved, errors = publish_base()
-    except Exception as exc:
-        return None, [f"Trading desk forecast was not published ({type(exc).__name__})."]
-    warnings = ["Trading desk forecast not published for: " + ", ".join(sorted(errors))] if errors else []
-    return f"Trading desk forecast published for {len(saved)} plants.", warnings
+@dataclass
+class ForecastSnapshot:
+    """One publication, indexed by plant output path and absolute delivery end."""
+    run_time: pd.Timestamp
+    energy: dict[Path, pd.Series] = field(default_factory=dict)
+    details: dict[Path, pd.DataFrame] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+
+    def capture(self, plant, rows, state):
+        path = plant.config.intraday_results_path
+        if rows:
+            self.energy[path] = pd.Series(
+                [(row[3] if row[4] else row[2]) / 4 for row in rows],
+                index=pd.DatetimeIndex([row[1] for row in rows]).tz_convert(LOCAL_TIMEZONE),
+            )
+        if state["status"] == "corrected":
+            self.details[path] = state["result"]
+        elif state["note"]:
+            self.warnings.append(f"{plant.name} kept the base forecast. {state['note']}")
+        elif not rows:
+            self.warnings.append(f"{plant.name} has no upcoming desk forecast.")
 
 
 # ---------------------------------------------------------------- worker: the corrected forecast
@@ -249,7 +259,7 @@ def correction_inputs(base: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     ends = pd.DatetimeIndex(base["delivery_end"]).tz_convert(LOCAL_TIMEZONE)
     frame = pd.DataFrame({
         "Data": ends.tz_localize(None),
-        "Interval": ends.hour * 4 + ends.minute // 15 + 1,
+        "Interval": delivery_intervals(ends),
         "Prediction": base["prediction_mwh"].to_numpy(dtype=float),
         "Data_UTC": utc_strings(ends),
     })
@@ -283,6 +293,14 @@ def plant_forecast(plant: DeskPlant, base: pd.DataFrame | None, run_time, readin
     origin = residual = note = None
     try:
         origin, energy = intraday.get_latest_forecast_origin(config, now=run_time, readings_getter=readings_getter)
+        # Older database rows may predate the delivery-start guard in base_rows.
+        reference = base.loc[ends == origin, "generated_at"]
+        if not reference.empty:
+            issued = reference.iloc[0]
+            if pd.isna(issued) or pd.Timestamp(issued) > origin - QUARTER:
+                raise PortfolioIntradayError(
+                    f"No forecast issued by delivery start for the quarter ending {origin}."
+                )
         frame, weather = correction_inputs(base)
         result = intraday.predict_portfolio_intraday(config, frame, weather, origin, energy, target_start=run_time)
         if len(result):
@@ -303,7 +321,8 @@ def plant_forecast(plant: DeskPlant, base: pd.DataFrame | None, run_time, readin
             origin_end if moved else None, residual if moved else None,
             None if pd.isna(made) else pd.Timestamp(made).to_pydatetime(), note,
         ))
-    return rows, {"status": "corrected" if corrected else "baseline", "note": note}
+    return rows, {"status": "corrected" if corrected else "baseline", "note": note,
+                  "result": result if corrected else None}
 
 
 def load_base(connection, since, until) -> dict[str, pd.DataFrame]:
@@ -318,14 +337,25 @@ def load_base(connection, since, until) -> dict[str, pd.DataFrame]:
 
 
 def publish_corrections(now=None, *, connection=None, readings_getter: Callable | None = None,
-                        plants: Iterable[DeskPlant] = PLANTS) -> dict:
+                        plants: Iterable[DeskPlant] = PLANTS, snapshot: ForecastSnapshot | None = None) -> dict:
     """One run of the worker: correct every plant's saved base forecast and publish it."""
     from power_reading.database import _connection_scope
 
-    run_time = _local(now)
     summary = {"corrected": 0, "baseline": 0, "missing": 0, "rows": 0, "failed": {}}
     rows: list[tuple] = []
     with _connection_scope(connection) as conn:
+        # Serialize the two publishers until commit, including the base refresh.
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(82024151)")
+        if snapshot is not None:
+            plants = tuple(plants)
+            _, errors = publish_base(_local(now), connection=conn, commit=False, plants=plants)
+            if errors:
+                snapshot.warnings.append("Base refresh failed for " + ", ".join(sorted(errors))
+                                         + ". Using previously saved rows where available.")
+        run_time = _local(now)
+        if snapshot is not None:
+            snapshot.run_time = run_time
         if readings_getter is None:
             from power_reading.database import get_interval_readings
 
@@ -337,9 +367,13 @@ def publish_corrections(now=None, *, connection=None, readings_getter: Callable 
                 plant_rows, state = plant_forecast(plant, base.get(plant.config.asset_key), run_time, readings_getter)
             except Exception as exc:                # one plant must never cost the desk the others
                 summary["failed"][plant.name] = type(exc).__name__
+                if snapshot is not None:
+                    snapshot.warnings.append(f"{plant.name} was not published ({type(exc).__name__}).")
                 continue
             summary[state["status"]] += 1
             rows.extend(plant_rows)
+            if snapshot is not None:
+                snapshot.capture(plant, plant_rows, state)
         cutoff = _instant(run_time - pd.Timedelta(days=KEEP_DAYS))
         with conn.cursor() as cursor:
             if rows:
@@ -349,6 +383,18 @@ def publish_corrections(now=None, *, connection=None, readings_getter: Callable 
         conn.commit()
     summary["rows"] = len(rows)
     return summary
+
+
+def publish_portfolio_snapshot(now=None, **options) -> ForecastSnapshot:
+    """Export only committed values. Discard partial results on a database error."""
+    snapshot = ForecastSnapshot(_local(now))
+    try:
+        publish_corrections(now, snapshot=snapshot, **options)
+    except Exception as exc:
+        return ForecastSnapshot(snapshot.run_time, warnings=[
+            f"Desk publication failed ({type(exc).__name__}). Excel uses base forecasts only."
+        ])
+    return snapshot
 
 
 def ensure_schema(*, connection=None) -> None:

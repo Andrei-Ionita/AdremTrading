@@ -10,12 +10,13 @@ def dashboard_app(failure_stage=None):
     import pandas as pd
     import streamlit as st
     import balancing
-    from portfolio_export import CORRECTIONS
+    import desk_forecast as desk
 
     frame = pd.DataFrame({'Data': [pd.Timestamp('2026-09-30 12:00')], 'Prediction': [0.1]})
-    flags = dict.fromkeys(CORRECTIONS, True)
+    snapshot = desk.ForecastSnapshot(pd.Timestamp('2026-09-30 12:00', tz='Europe/Bucharest'))
 
     def export_quarters(**kwargs):
+        assert kwargs["snapshot"] is snapshot
         st.session_state['exports'] = st.session_state.get('exports', 0) + 1
         if failure_stage == 'export':
             raise ValueError('Test export failure')
@@ -47,7 +48,7 @@ def dashboard_app(failure_stage=None):
         if failure_stage == 'forecast':
             stack.enter_context(patch.object(balancing, 'fetching_Astro_data_15min',
                                              side_effect=ValueError('Test forecast failure')))
-        stack.enter_context(patch.object(balancing, 'refresh_intraday_corrections', return_value=(flags, {}, {})))
+        stack.enter_context(patch.object(desk, 'publish_portfolio_snapshot', return_value=snapshot))
         stack.enter_context(patch.object(balancing, 'create_excel_file_with_all_forecasts_15min', side_effect=export_quarters))
         stack.enter_context(patch.object(balancing, 'create_excel_file_with_all_forecasts', return_value=frame))
         stack.enter_context(patch.object(balancing, 'open', mock_open(read_data=b'workbook'), create=True))

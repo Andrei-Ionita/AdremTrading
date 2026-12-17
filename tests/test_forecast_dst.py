@@ -10,7 +10,7 @@ import pandas as pd
 
 import ml
 import portfolio_intraday as intraday
-from forecast_time import delivery_times, baseline_sequence, local_day_end, round_delivery, utc_strings
+from forecast_time import delivery_times, delivery_intervals, local_day_end, round_delivery, utc_strings
 from incuba_intraday import predict_incuba_intraday
 from portfolio_export import (
     ASSET_FILES, CORRECTIONS, aggregate_hourly_portfolio, build_quarter_hourly_portfolio,
@@ -47,7 +47,7 @@ class ForecastDstTests(unittest.TestCase):
                         with patch("ml.joblib.load") as load:
                             load.return_value.predict.return_value = np.array([0.1, 0.2])
                             result = getattr(ml, f"predicting_exporting_{site}_15min")(1, 24, 0)
-                        self.assertEqual(result.Interval.tolist(), [50, 50])
+                        self.assertEqual(result.Interval.tolist(), [49, 49])
                         view = trading_view(result)
                         self.assertEqual(view.Interval.tolist(), [49, 49])
                         self.assertEqual(view["Delivery end"].tolist(), ["12:15 EET", "12:15 EEST"])
@@ -122,11 +122,23 @@ class ForecastDstTests(unittest.TestCase):
                         self.assertEqual(len(output), 100)
                         self.assertEqual(output.Data.duplicated().sum(), 4)
                         pd.testing.assert_index_equal(delivery_times(output), times, check_names=False)
-                        expected_intervals = (baseline_sequence(times) if suffix == 'Start_Fotovoltaice'
-                                              else times.hour * 4 + times.minute // 15 + 1)
-                        self.assertEqual(output.Interval.tolist(), expected_intervals.tolist())
+                        self.assertEqual(output.Interval.tolist(), [96] + list(range(1, 100)))
+                        self.assertEqual(output.Lookup.iloc[0], "24.10.202696")
+                        self.assertFalse(output.Lookup.duplicated().any())
+                        self.assertEqual(output.Interval.tolist(), delivery_intervals(times).tolist())
             finally:
                 os.chdir(previous)
+
+    def test_ordinary_day_numbers_delivery_ends_one_through_96(self):
+        from forecast_time import label_site_forecast
+
+        ends = pd.date_range("2026-12-18 00:15", periods=96, freq="15min", tz="Europe/Bucharest")
+        frame = baseline(ends)
+        label_site_forecast(frame, ends)
+        self.assertEqual(frame.Interval.tolist(), list(range(1, 97)))
+        self.assertEqual(frame.Lookup.iloc[[0, 48, -1]].tolist(),
+                         ["18.12.20261", "18.12.202649", "18.12.202696"])
+        pd.testing.assert_index_equal(delivery_times(frame), ends, check_names=False)
 
     def test_exports_preserve_23_24_25_hour_energy_and_unique_delivery_keys(self):
         for day, count in (("2026-03-29", 92), ("2026-10-18", 96), ("2026-10-25", 100)):

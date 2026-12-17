@@ -69,6 +69,18 @@ def delivery_intervals(period_ends, minutes=15):
     return (elapsed // period).astype(int)
 
 
+def label_site_forecast(frame, ends, model_data=None):
+    """Apply delivery labels after prediction, preserving the trained clock for inference."""
+    ends = pd.DatetimeIndex(ends).tz_convert(LOCAL_TIMEZONE)
+    intervals = delivery_intervals(ends)
+    frame["Interval"] = intervals
+    frame["Lookup"] = delivery_days(ends).strftime("%d.%m.%Y") + intervals.astype(str)
+    frame["Data_UTC"] = utc_strings(ends)
+    if model_data is not None:
+        model_data["Interval"] = intervals
+        model_data["Data_UTC"] = frame["Data_UTC"].to_numpy()
+
+
 def correction_ends(origin, target_start=None):
     """Internal forecasts use ends. Never correct a delivery already in progress."""
     first_start = origin
@@ -78,10 +90,10 @@ def correction_ends(origin, target_start=None):
 
 
 def baseline_intervals(frame, ends, label):
-    """Accept the model clock or an explicit UTC-backed sequential market clock."""
+    """Read delivery ends and support older workbooks carrying model feature numbers."""
     intervals = pd.to_numeric(frame["Interval"], errors="coerce").to_numpy(dtype=float)
     clock = ends.hour * 4 + ends.minute // 15 + 1
-    if not (np.array_equal(intervals, clock) or
+    if not (np.array_equal(intervals, delivery_intervals(ends)) or np.array_equal(intervals, clock) or
             (UTC_COLUMN in frame and np.array_equal(intervals, baseline_sequence(ends)))):
         raise ValueError(f"{label} Interval values do not match their timestamps.")
     return intervals.astype(int)
@@ -114,7 +126,7 @@ def correction_baseline(frame, origin, targets, *, scale, cap, label, saved_refe
     if absent.any():
         raise ValueError(f"{label} is missing {absent.sum()} required intervals, "
                          f"starting at {expected[absent][0]}.")
-    intervals = baseline_intervals(selected, expected, label)
+    baseline_intervals(selected, expected, label)
     values = pd.to_numeric(selected["Prediction"], errors="coerce").to_numpy(dtype=float)
     if use_saved:
         values = np.insert(values, 0, saved_reference)
@@ -125,7 +137,7 @@ def correction_baseline(frame, origin, targets, *, scale, cap, label, saved_refe
     values = values * scale
     if cap is not None:
         values = np.minimum(values, cap)
-    baseline = pd.DataFrame({"Interval": intervals if use_saved else intervals[1:],
+    baseline = pd.DataFrame({"Interval": delivery_intervals(targets),
                              "Prediction_DAM": values[1:]}, index=targets)
     return float(values[0]), baseline
 

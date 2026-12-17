@@ -39,6 +39,27 @@ class PortfolioExportTests(unittest.TestCase):
               patch('pandas.read_csv', return_value=weather)):
             return build_quarter_hourly_portfolio(flags or {})
 
+    def test_snapshot_matches_every_plant_by_end_and_never_uses_stale_files(self):
+        from desk_forecast import PLANTS, ForecastSnapshot
+
+        # Exercise all 14 plants after Renewable Energy Holding joined the portfolio.
+        for frame in self.frames.values():
+            frame["Data"] += pd.Timedelta(days=7)
+        ends = (self.times + pd.Timedelta(days=7)).tz_localize("Europe/Bucharest")
+        snapshot = ForecastSnapshot(ends[0])
+        with patch("pandas.read_excel", side_effect=self.read_excel), patch("pathlib.Path.is_file", return_value=True):
+            flags = dict.fromkeys(CORRECTIONS, True)
+            raw = build_quarter_hourly_portfolio(flags, snapshot=snapshot)
+            for i, plant in enumerate(PLANTS):
+                snapshot.energy[plant.config.intraday_results_path] = pd.Series(
+                    [0.1 + i / 100, 0.0], index=ends[2:4])
+            exported = build_quarter_hourly_portfolio(flags, snapshot=snapshot)
+        self.assertEqual(set(snapshot.energy), {path for _, path in CORRECTIONS.values()})
+        for suffix, path in CORRECTIONS.values():
+            expected = raw["Prediction_" + suffix].copy()
+            expected.iloc[2:4] = snapshot.energy[path].values
+            pd.testing.assert_series_equal(exported[expected.name], expected)
+
     def test_cet_quarter_49_keeps_1215_end_and_matches_workbook_plus_four(self):
         cet_ends = pd.date_range('2026-12-15 12:15', periods=4, freq='15min', tz='Europe/Berlin')
         local_ends = cet_ends.tz_convert('Europe/Bucharest')

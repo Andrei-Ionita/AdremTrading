@@ -1,6 +1,7 @@
 import streamlit as st
 import streamlit.components.v1 as stc
 import pandas as pd
+from forecast_time import label_site_forecast
 import numpy as np
 import base64
 import xgboost as xgb
@@ -2559,9 +2560,8 @@ def predicting_exporting_Astro_15min(interval_from, interval_to, limitation_perc
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./Astro/Solcast/Luna_15min.csv')
 	# Convert the 'period_end' column to datetime, handling errors
-	from forecast_time import solcast_times, utc_strings
+	from forecast_time import solcast_times
 	period_end = solcast_times(df["period_end"])
-	data_utc = utc_strings(period_end)
 	df["period_end"] = period_end.dt.tz_localize(None)
 
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -2639,10 +2639,7 @@ def predicting_exporting_Astro_15min(interval_from, interval_to, limitation_perc
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
-	df["Data_UTC"] = data_utc
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -3063,9 +3060,8 @@ def predicting_exporting_Imperial_15min(interval_to, interval_from, limitation_p
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./Imperial/Solcast/Jucu_15min.csv')
 	# Convert the 'period_end' column to datetime, handling errors
-	from forecast_time import solcast_times, utc_strings
+	from forecast_time import solcast_times
 	period_end = solcast_times(df["period_end"])
-	data_utc = utc_strings(period_end)
 	df["period_end"] = period_end.dt.tz_localize(None)
 
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -3144,10 +3140,7 @@ def predicting_exporting_Imperial_15min(interval_to, interval_from, limitation_p
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
-	df["Data_UTC"] = data_utc
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -3352,7 +3345,8 @@ def predicting_exporting_RES_15min(interval_from, interval_to, limitation_percen
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./RES Energy/Solcast/Mihai_Bravu_15min.csv')
 	from forecast_time import solcast_times
-	df["period_end"] = solcast_times(df["period_end"]).dt.tz_localize(None)
+	period_end = solcast_times(df["period_end"])
+	df["period_end"] = period_end.dt.tz_localize(None)
 
 	# Creating the Interval column
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -3426,9 +3420,7 @@ def predicting_exporting_RES_15min(interval_from, interval_to, limitation_percen
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -3436,9 +3428,8 @@ def predicting_exporting_Kahraman_15min(interval_from, interval_to, limitation_p
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./Kahraman/Solcast/Telesti_15min.csv')
 	# Convert the 'period_end' column to datetime, handling errors
-	from forecast_time import solcast_times, utc_strings
+	from forecast_time import solcast_times
 	period_end = solcast_times(df["period_end"])
-	data_utc = utc_strings(period_end)
 	df["period_end"] = period_end.dt.tz_localize(None)
 
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -3516,10 +3507,7 @@ def predicting_exporting_Kahraman_15min(interval_from, interval_to, limitation_p
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
-	df["Data_UTC"] = data_utc
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -3631,9 +3619,8 @@ def predicting_exporting_SunEnergy_15min(interval_from, interval_to, limitation_
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./PC SunEnergy/Solcast/Oltenita_15min.csv')
 	# Convert the 'period_end' column to datetime, handling errors
-	from forecast_time import solcast_times, utc_strings
+	from forecast_time import solcast_times
 	period_end = solcast_times(df["period_end"])
-	data_utc = utc_strings(period_end)
 	df["period_end"] = period_end.dt.tz_localize(None)
 
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -3715,10 +3702,7 @@ def predicting_exporting_SunEnergy_15min(interval_from, interval_to, limitation_
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
-	df["Data_UTC"] = data_utc
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -3830,9 +3814,8 @@ def predicting_exporting_SolarEnergy_15min(interval_from, interval_to, limitatio
 	# Load and process forecast data
 	df = pd.read_csv('./Solar Energy Ulmeni/Solcast/Oltenita_15min.csv')
 
-	from forecast_time import solcast_times, utc_strings
+	from forecast_time import solcast_times
 	period_end = solcast_times(df["period_end"])
-	data_utc = utc_strings(period_end)
 	df["period_end"] = period_end.dt.tz_localize(None)
 
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -3926,10 +3909,7 @@ def predicting_exporting_SolarEnergy_15min(interval_from, interval_to, limitatio
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
-	df["Data_UTC"] = data_utc
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -4041,9 +4021,8 @@ def predicting_exporting_Elnet_15min(interval_from, interval_to, limitation_perc
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./Elnet/Solcast/Bucsani_15min.csv')
 	# Convert the 'period_end' column to datetime, handling errors
-	from forecast_time import solcast_times, utc_strings
+	from forecast_time import solcast_times
 	period_end = solcast_times(df["period_end"])
-	data_utc = utc_strings(period_end)
 	df["period_end"] = period_end.dt.tz_localize(None)
 
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -4125,10 +4104,7 @@ def predicting_exporting_Elnet_15min(interval_from, interval_to, limitation_perc
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
-	df["Data_UTC"] = data_utc
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -4240,9 +4216,8 @@ def predicting_exporting_Horeco_15min(interval_from, interval_to, limitation_per
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./Horeco/Solcast/Buzau_15min.csv')
 	# Convert the 'period_end' column to datetime, handling errors
-	from forecast_time import solcast_times, utc_strings
+	from forecast_time import solcast_times
 	period_end = solcast_times(df["period_end"])
-	data_utc = utc_strings(period_end)
 	df["period_end"] = period_end.dt.tz_localize(None)
 
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -4324,10 +4299,7 @@ def predicting_exporting_Horeco_15min(interval_from, interval_to, limitation_per
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
-	df["Data_UTC"] = data_utc
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -4439,7 +4411,8 @@ def predicting_exporting_3D_Steel_15min(interval_from, interval_to, limitation_p
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./3D_Steel/Solcast/Prahova_15min.csv')
 	from forecast_time import solcast_times
-	df["period_end"] = solcast_times(df["period_end"]).dt.tz_localize(None)
+	period_end = solcast_times(df["period_end"])
+	df["period_end"] = period_end.dt.tz_localize(None)
 
 	# Creating the Interval column
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -4520,9 +4493,7 @@ def predicting_exporting_3D_Steel_15min(interval_from, interval_to, limitation_p
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -4634,9 +4605,8 @@ def predicting_exporting_Dragosel_15min(interval_from, interval_to, limitation_p
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./Dragosel/Solcast/Dragosel_15min.csv')
 	# Convert the 'period_end' column to datetime, handling errors
-	from forecast_time import solcast_times, utc_strings
+	from forecast_time import solcast_times
 	period_end = solcast_times(df["period_end"])
-	data_utc = utc_strings(period_end)
 	df["period_end"] = period_end.dt.tz_localize(None)
 
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -4718,10 +4688,7 @@ def predicting_exporting_Dragosel_15min(interval_from, interval_to, limitation_p
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
-	df["Data_UTC"] = data_utc
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -4833,9 +4800,8 @@ def predicting_exporting_GESS_15min(interval_from, interval_to, limitation_perce
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./GESS/Solcast/Brezoaia_15min.csv')
 	# Convert the 'period_end' column to datetime, handling errors
-	from forecast_time import solcast_times, utc_strings
+	from forecast_time import solcast_times
 	period_end = solcast_times(df["period_end"])
-	data_utc = utc_strings(period_end)
 	df["period_end"] = period_end.dt.tz_localize(None)
 
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -4917,10 +4883,7 @@ def predicting_exporting_GESS_15min(interval_from, interval_to, limitation_perce
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
-	df["Data_UTC"] = data_utc
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -4928,9 +4891,8 @@ def predicting_exporting_NRG_15min(interval_from, interval_to, limitation_percen
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./NRG/Solcast/Mihaesti_15min.csv')
 	# Convert the 'period_end' column to datetime, handling errors
-	from forecast_time import solcast_times, utc_strings
+	from forecast_time import solcast_times
 	period_end = solcast_times(df["period_end"])
-	data_utc = utc_strings(period_end)
 	df["period_end"] = period_end.dt.tz_localize(None)
 
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -5012,10 +4974,7 @@ def predicting_exporting_NRG_15min(interval_from, interval_to, limitation_percen
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
-	df["Data_UTC"] = data_utc
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -5023,9 +4982,8 @@ def predicting_exporting_Sun_Grow_Lucia_15min(interval_from, interval_to, limita
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./Sun_Grow_Lucia/Solcast/Vulcan_15min.csv')
 	# Convert the 'period_end' column to datetime, handling errors
-	from forecast_time import solcast_times, utc_strings
+	from forecast_time import solcast_times
 	period_end = solcast_times(df["period_end"])
-	data_utc = utc_strings(period_end)
 	df["period_end"] = period_end.dt.tz_localize(None)
 
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -5107,10 +5065,7 @@ def predicting_exporting_Sun_Grow_Lucia_15min(interval_from, interval_to, limita
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
-	df["Data_UTC"] = data_utc
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -5118,9 +5073,8 @@ def predicting_exporting_Photovoltaic_Energy_Project_15min(interval_from, interv
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./Photovoltaic_Energy_Project/Solcast/Racari_15min.csv')
 	# Convert the 'period_end' column to datetime, handling errors
-	from forecast_time import solcast_times, utc_strings
+	from forecast_time import solcast_times
 	period_end = solcast_times(df["period_end"])
-	data_utc = utc_strings(period_end)
 	df["period_end"] = period_end.dt.tz_localize(None)
 
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -5202,10 +5156,7 @@ def predicting_exporting_Photovoltaic_Energy_Project_15min(interval_from, interv
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
-	df["Data_UTC"] = data_utc
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -5213,9 +5164,8 @@ def predicting_exporting_MM_MV_15min(interval_from, interval_to, limitation_perc
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./MM_MV/Solcast/Reghin_15min.csv')
 	# Convert the 'period_end' column to datetime, handling errors
-	from forecast_time import solcast_times, utc_strings
+	from forecast_time import solcast_times
 	period_end = solcast_times(df["period_end"])
-	data_utc = utc_strings(period_end)
 	df["period_end"] = period_end.dt.tz_localize(None)
 
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -5297,10 +5247,7 @@ def predicting_exporting_MM_MV_15min(interval_from, interval_to, limitation_perc
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
-	df["Data_UTC"] = data_utc
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -5364,10 +5311,7 @@ def predicting_exporting_AnaSun_15min(
 
 	result = df[["Data", "Interval"]].copy()
 	result["Prediction"] = predictions
-	result["Data_UTC"] = period_end.dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-	result["Lookup"] = (
-		result["Data"].dt.strftime("%d.%m.%Y") + result["Interval"].astype(str)
-	)
+	label_site_forecast(result, period_end)
 	result.to_excel(output_path, index=False, sheet_name="Production_Predictions")
 	return result
 
@@ -5380,7 +5324,7 @@ def predicting_exporting_Start_Fotovoltaice_15min(
 	output_path="./Start Fotovoltaice/Results_Production_Start_Fotovoltaice_xgb_15min.xlsx",
 ):
 	from pathlib import Path
-	from forecast_time import solcast_times, utc_strings, baseline_sequence
+	from forecast_time import solcast_times
 	from portfolio_intraday import START_FOTOVOLTAICE_INTRADAY_CONFIG
 	df = pd.read_csv(weather_path)
 	required = {"period_end", "air_temp", "cloud_opacity", "ghi"}
@@ -5411,9 +5355,9 @@ def predicting_exporting_Start_Fotovoltaice_15min(
 	predictions[df["is_dark"].to_numpy(dtype=bool)] = 0
 	limited = df["Interval"].between(interval_from * 4, interval_to * 4)
 	predictions[limited] *= 1 - limitation_percentage / 100
-	result = pd.DataFrame({"Data": df["Data"], "Interval": baseline_sequence(stamps), "Prediction": np.round(predictions, 3)})
-	result["Data_UTC"] = utc_strings(stamps)
-	result["Lookup"] = result["Data"].dt.strftime("%d.%m.%Y") + result["Interval"].astype(str)
+	result = df[["Data", "Interval"]].copy()
+	result["Prediction"] = np.round(predictions, 3)
+	label_site_forecast(result, stamps)
 	Path(output_path).parent.mkdir(parents=True, exist_ok=True)
 	result.to_excel(output_path, index=False, sheet_name="Production_Predictions")
 	return result
@@ -5480,10 +5424,7 @@ def predicting_exporting_GCSP_15min(
 
 	result = df[["Data", "Interval"]].copy()
 	result["Prediction"] = predictions
-	result["Data_UTC"] = period_end.dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-	result["Lookup"] = (
-		result["Data"].dt.strftime("%d.%m.%Y") + result["Interval"].astype(str)
-	)
+	label_site_forecast(result, period_end)
 	result.to_excel(output_path, index=False, sheet_name="Production_Predictions")
 	return result
 
@@ -5494,9 +5435,8 @@ def predicting_exporting_Rosiori_15min(interval_from, interval_to, limitation_pe
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./Rosiori/Solcast/Rosiori_15min.csv')
 	# Convert the 'period_end' column to datetime, handling errors
-	from forecast_time import solcast_times, utc_strings
+	from forecast_time import solcast_times
 	period_end = solcast_times(df["period_end"])
-	data_utc = utc_strings(period_end)
 	df["period_end"] = period_end.dt.tz_localize(None)
 
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -5578,10 +5518,7 @@ def predicting_exporting_Rosiori_15min(interval_from, interval_to, limitation_pe
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
-	df["Data_UTC"] = data_utc
+	label_site_forecast(df, period_end, dataset)
 	# Apply once to fresh predictions, after existing outage limits and cleanup.
 	df["Prediction"] = (df["Prediction"] * ROSIORI_AVAILABILITY_FACTOR).round(3)
 	df.to_excel(file_path, index=False)
@@ -5591,9 +5528,8 @@ def predicting_exporting_Necaluxan_15min(interval_from, interval_to, limitation_
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./Necaluxan/Solcast/Salcioara_15min.csv')
 	# Convert the 'period_end' column to datetime, handling errors
-	from forecast_time import solcast_times, utc_strings
+	from forecast_time import solcast_times
 	period_end = solcast_times(df["period_end"])
-	data_utc = utc_strings(period_end)
 	df["period_end"] = period_end.dt.tz_localize(None)
 
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -5675,10 +5611,7 @@ def predicting_exporting_Necaluxan_15min(interval_from, interval_to, limitation_
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
-	df["Data_UTC"] = data_utc
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -5686,9 +5619,8 @@ def predicting_exporting_Adrem_15min(interval_from, interval_to, limitation_perc
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./Adrem/Solcast/Apold_15min.csv')
 	# Convert the 'period_end' column to datetime, handling errors
-	from forecast_time import solcast_times, utc_strings
+	from forecast_time import solcast_times
 	period_end = solcast_times(df["period_end"])
-	data_utc = utc_strings(period_end)
 	df["period_end"] = period_end.dt.tz_localize(None)
 
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -5770,10 +5702,7 @@ def predicting_exporting_Adrem_15min(interval_from, interval_to, limitation_perc
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
-	df["Data_UTC"] = data_utc
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -5781,9 +5710,8 @@ def predicting_exporting_Anto_15min(interval_from, interval_to, limitation_perce
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./Anto/Solcast/Uileacu_15min.csv')
 	# Convert the 'period_end' column to datetime, handling errors
-	from forecast_time import solcast_times, utc_strings
+	from forecast_time import solcast_times
 	period_end = solcast_times(df["period_end"])
-	data_utc = utc_strings(period_end)
 	df["period_end"] = period_end.dt.tz_localize(None)
 
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -5865,10 +5793,7 @@ def predicting_exporting_Anto_15min(interval_from, interval_to, limitation_perce
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
-	df["Data_UTC"] = data_utc
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -5876,7 +5801,8 @@ def predicting_exporting_Motif_15min(interval_from, interval_to, limitation_perc
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./Motif/Solcast/Varfu_Campului_15min.csv')
 	from forecast_time import solcast_times
-	df["period_end"] = solcast_times(df["period_end"]).dt.tz_localize(None)
+	period_end = solcast_times(df["period_end"])
+	df["period_end"] = period_end.dt.tz_localize(None)
 
 	# Creating the Interval column
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -5958,9 +5884,7 @@ def predicting_exporting_Motif_15min(interval_from, interval_to, limitation_perc
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -5968,9 +5892,8 @@ def predicting_exporting_HNG_15min(interval_from, interval_to, limitation_percen
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./HNG/Solcast/Mures_15min.csv')
 	# Convert the 'period_end' column to datetime, handling errors
-	from forecast_time import solcast_times, utc_strings
+	from forecast_time import solcast_times
 	period_end = solcast_times(df["period_end"])
-	data_utc = utc_strings(period_end)
 	df["period_end"] = period_end.dt.tz_localize(None)
 
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -6052,10 +5975,7 @@ def predicting_exporting_HNG_15min(interval_from, interval_to, limitation_percen
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
-	df["Data_UTC"] = data_utc
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 
@@ -6063,9 +5983,8 @@ def predicting_exporting_Ferma_15min(interval_from, interval_to, limitation_perc
 	# Creating the forecast_dataset df
 	df= pd.read_csv('./Ferma/Solcast/Axintele_15min.csv')
 	# Convert the 'period_end' column to datetime, handling errors
-	from forecast_time import solcast_times, utc_strings
+	from forecast_time import solcast_times
 	period_end = solcast_times(df["period_end"])
-	data_utc = utc_strings(period_end)
 	df["period_end"] = period_end.dt.tz_localize(None)
 
 	df['Interval'] = df.period_end.dt.hour * 4 + df.period_end.dt.minute // 15 + 1
@@ -6147,10 +6066,7 @@ def predicting_exporting_Ferma_15min(interval_from, interval_to, limitation_perc
 	# Ensure the 'Data' column is in datetime format
 	df["Data"] = pd.to_datetime(df["Data"])
 	
-	# Create the 'Lookup' column by concatenating the 'Data' and 'Interval' columns
-	# Format the 'Data' column as a string in 'dd.mm.yyyy' format for concatenation
-	df['Lookup'] = df["Data"].dt.strftime('%d.%m.%Y') + df["Interval"].astype(str)
-	df["Data_UTC"] = data_utc
+	label_site_forecast(df, period_end, dataset)
 	df.to_excel(file_path, index=False)
 	return dataset
 

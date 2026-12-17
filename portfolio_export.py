@@ -156,7 +156,7 @@ def _label_portfolio(result, ends, minutes):
     return result.reset_index(drop=True)
 
 
-def build_quarter_hourly_portfolio(enabled_corrections):
+def build_quarter_hourly_portfolio(enabled_corrections, *, snapshot=None):
     baselines = {}
     weather_paths = {}
     for suffix, directory, filename, location in ASSET_FILES:
@@ -193,12 +193,18 @@ def build_quarter_hourly_portfolio(enabled_corrections):
         column = f"Prediction_{suffix}"
         if column not in result:
             continue
-        if not enabled_corrections.get(asset, False) or not path.is_file():
-            continue
-        corrected = pd.read_excel(path)
-        if corrected.empty:
-            continue
-        values = _series(corrected, "Prediction_ID", suffix).reindex(targets)
+        if snapshot is not None:
+            # Even an empty publication must never pick up yesterday's correction file.
+            if path not in snapshot.energy:
+                continue
+            values = snapshot.energy[path].reindex(targets)
+        else:
+            if not enabled_corrections.get(asset, False) or not path.is_file():
+                continue
+            corrected = pd.read_excel(path)
+            if corrected.empty:
+                continue
+            values = _series(corrected, "Prediction_ID", suffix).reindex(targets)
         if asset == "renewable_energy_holding":
             values = values.where(~before_switch)
         result[column] = values.combine_first(result[column])

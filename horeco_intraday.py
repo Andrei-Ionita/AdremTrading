@@ -8,7 +8,7 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from forecast_time import correction_ends, round_delivery, utc_strings
+from forecast_time import correction_ends, delivery_intervals, round_delivery, utc_strings
 
 
 APP_ROOT = Path(__file__).resolve().parent
@@ -291,7 +291,7 @@ def predict_horeco_intraday(
     return pd.DataFrame(
         {
             "Data": targets.tz_localize(None),
-            "Interval": features["Interval"].to_numpy(dtype=int),
+            "Interval": delivery_intervals(targets),
             "Prediction_DAM": np.round(baseline, 3),
             "Correction": np.round(corrections, 3),
             "Prediction_ID": np.round(predictions, 3),

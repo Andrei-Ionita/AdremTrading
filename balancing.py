@@ -468,6 +468,7 @@ def create_excel_file_with_all_forecasts_15min(
 	use_start_fotovoltaice_intraday=True,
 	use_anasun_intraday=True,
 	use_renewable_energy_holding_intraday=True,
+	*, snapshot=None,
 ):
 	from portfolio_export import (
 		build_quarter_hourly_portfolio,
@@ -491,7 +492,7 @@ def create_excel_file_with_all_forecasts_15min(
 		"start_fotovoltaice": use_start_fotovoltaice_intraday,
 		"anasun": use_anasun_intraday,
 		"renewable_energy_holding": use_renewable_energy_holding_intraday,
-	})
+	}, snapshot=snapshot)
 	if "Prediction_Renewable_Energy_Holding" in df_all:
 		renewable = df_all.loc[
 			df_all["Data"] > RENEWABLE_ENERGY_HOLDING_START,
@@ -567,19 +568,25 @@ def refresh_intraday_corrections(refreshers=None, *, saved_references=None):
 	return available, results, errors
 #=====================================================================BALANGING MARKET INTRADAY===================================================================================================
 
-def _publish_desk_base():
-	"""Save the new base forecasts for the trading desk's dashboard. The power-reader worker
-	corrects them with the meters every two minutes. Never interrupts the page."""
-	try:
-		import desk_forecast
+def _export_portfolio(*, show_sites):
+	from desk_forecast import publish_portfolio_snapshot
 
-		caption, warnings = desk_forecast.publish_base_report()
-	except Exception as exc:
-		caption, warnings = None, [f"Trading desk forecast was not published ({type(exc).__name__})."]
-	for warning in warnings:
+	snapshot = publish_portfolio_snapshot()
+	for warning in snapshot.warnings:
 		st.warning(warning)
-	if caption:
-		st.caption(caption)
+	if snapshot.energy:
+		st.caption(f"Excel and desk forecast for {len(snapshot.energy)} plants as of "
+				   f"{snapshot.run_time:%Y-%m-%d %H:%M:%S %Z}. The desk refreshes every two minutes.")
+	for path, frame in snapshot.details.items():
+		try:
+			path.parent.mkdir(parents=True, exist_ok=True)
+			frame.to_excel(path, index=False, sheet_name="Intraday_Predictions")
+		except OSError as exc:
+			st.warning(f"Could not save {path.name} ({type(exc).__name__}).")
+		if show_sites:
+			_show_site_forecast(frame)
+	quarters = create_excel_file_with_all_forecasts_15min(snapshot=snapshot)
+	create_excel_file_with_all_forecasts(quarters)
 
 
 def _show_site_forecast(frame):
@@ -602,8 +609,6 @@ def render_balancing_market_intraday_page():
 	with col1:
 		# Forecasting the entire Intraday Portfolio at once
 		if forecast_requested:
-			from portfolio_export import capture_references
-			st.session_state["dam_references"] = capture_references(st.session_state.get("dam_references"))
 			st.caption("Delivery ends and intervals use Bucharest time (EET/EEST) in both the tables and Excel downloads.")
 			# Forecasting Astro
 			# Updating the indisponibility, if any
@@ -1024,57 +1029,11 @@ def render_balancing_market_intraday_page():
 			fetching_GCSP_data_15min()
 			_show_site_forecast(predicting_exporting_GCSP_15min(1, 24, 0))
 
-			# Refresh corrections after every DAM file is ready so the export uses the newest readings.
-			intraday_available, correction_results, correction_errors = refresh_intraday_corrections(
-				saved_references=st.session_state.get("dam_references")
-			)
-			for correction_result in correction_results.values():
-				_show_site_forecast(correction_result)
-			for display_name, error in correction_errors.items():
-				st.warning(f"{display_name} correction skipped; DAM retained: {error}")
-			quarter_hourly = create_excel_file_with_all_forecasts_15min(
-				use_astro_intraday=intraday_available["astro"],
-				use_imperial_intraday=intraday_available["imperial"],
-				use_mm_mv_intraday=intraday_available["mm_mv"],
-				use_elnet_intraday=intraday_available["elnet"],
-				use_horeco_intraday=intraday_available["horeco"],
-				use_hng_intraday=intraday_available["hng"],
-				use_incuba_intraday=intraday_available["incuba"],
-				use_anto_intraday=intraday_available["anto"],
-				use_ferma_intraday=intraday_available["ferma"],
-				use_necaluxan_intraday=intraday_available["necaluxan"],
-				use_ulmeni_intraday=intraday_available["ulmeni"],
-				use_start_fotovoltaice_intraday=intraday_available["start_fotovoltaice"],
-				use_anasun_intraday=intraday_available["anasun"],
-				use_renewable_energy_holding_intraday=intraday_available["renewable_energy_holding"],
-			)
-			create_excel_file_with_all_forecasts(quarter_hourly)
-			_publish_desk_base()
+			_export_portfolio(show_sites=True)
 
 	with col2:
 		if export_requested:
-			intraday_available, _, correction_errors = refresh_intraday_corrections(
-				saved_references=st.session_state.get("dam_references")
-			)
-			for display_name, error in correction_errors.items():
-				st.warning(f"{display_name} correction skipped; DAM retained: {error}")
-			quarter_hourly = create_excel_file_with_all_forecasts_15min(
-				use_astro_intraday=intraday_available["astro"],
-				use_imperial_intraday=intraday_available["imperial"],
-				use_mm_mv_intraday=intraday_available["mm_mv"],
-				use_elnet_intraday=intraday_available["elnet"],
-				use_horeco_intraday=intraday_available["horeco"],
-				use_hng_intraday=intraday_available["hng"],
-				use_incuba_intraday=intraday_available["incuba"],
-				use_anto_intraday=intraday_available["anto"],
-				use_ferma_intraday=intraday_available["ferma"],
-				use_necaluxan_intraday=intraday_available["necaluxan"],
-				use_ulmeni_intraday=intraday_available["ulmeni"],
-				use_start_fotovoltaice_intraday=intraday_available["start_fotovoltaice"],
-				use_anasun_intraday=intraday_available["anasun"],
-				use_renewable_energy_holding_intraday=intraday_available["renewable_energy_holding"],
-			)
-			create_excel_file_with_all_forecasts(quarter_hourly)
+			_export_portfolio(show_sites=False)
 			file_path = './Forecast.xlsx'
 			with open(file_path, "rb") as f:
 				excel_data = f.read()

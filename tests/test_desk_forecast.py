@@ -120,6 +120,18 @@ class PlantForecastTests(unittest.TestCase):
         self.assertIn("missing the completed quarter", state["note"])
         self.assertEqual(len(rows), len(base_frame(start="2026-06-01 10:30")))
 
+    def test_1013_replay_accepts_0945_and_rejects_0952_for_the_1000_end(self):
+        for lag, eligible in [(0, True), (7, False), (None, False)]:
+            base = base_frame()
+            issued = ORIGIN - desk.QUARTER + pd.Timedelta(minutes=lag) if lag is not None else pd.NaT
+            base.loc[base.delivery_end == ORIGIN, "generated_at"] = issued.tz_convert("UTC")
+            rows, state = desk.plant_forecast(PLANT, base, ORIGIN + pd.Timedelta(minutes=13), getter(readings()))
+            self.assertEqual(rows[0][4], eligible)
+            self.assertEqual(pd.Timestamp(rows[0][1]), ORIGIN + 2 * desk.QUARTER)
+            if not eligible:
+                self.assertIn("delivery start", state["note"])
+                self.assertTrue(all(row[3] is None for row in rows))
+
     def test_without_a_saved_base_forecast_nothing_is_published(self):
         for missing in (None, base_frame().iloc[0:0], base_frame(end="2026-06-01 10:15")):
             rows, state = desk.plant_forecast(PLANT, missing, NOW, getter(readings()))
@@ -175,6 +187,14 @@ class BaseRowsTests(unittest.TestCase):
         self.write(start="2026-06-01 06:00")
         rows = desk.base_rows(self.plant, NOW)
         self.assertEqual(pd.Timestamp(rows[0][1]).tz_convert(LOCAL), ORIGIN)       # the last complete quarter on
+
+    def test_mid_quarter_refresh_cannot_overwrite_the_completed_reference(self):
+        self.write(start="2026-06-01 09:45")
+        late = (ORIGIN - pd.Timedelta(minutes=8)).timestamp()
+        os.utime(self.config.dam_results_path, (late, late))
+        rows = desk.base_rows(self.plant, NOW)
+        self.assertEqual(pd.Timestamp(rows[0][1]), ORIGIN + desk.QUARTER)
+        self.assertTrue(all(end - desk.QUARTER >= made for _, end, _, _, made in rows))
 
     def test_a_quarter_without_weather_keeps_its_forecast_with_no_radiation(self):
         self.write()
@@ -298,6 +318,7 @@ class PublishTests(unittest.TestCase):
         pd.DataFrame({"period_end": ends.tz_convert("UTC").strftime("%Y-%m-%dT%H:%M:%SZ"),
                       "ghi": 50.0}).to_csv(good.config.weather_path, index=False)
         connection = FakeConnection()
+        os.utime(good.config.dam_results_path, (GENERATED.timestamp(), GENERATED.timestamp()))
         saved, errors = desk.publish_base(NOW, connection=connection, plants=(good, bad))
         self.assertEqual(saved, {"GOOD": 8})
         self.assertEqual(list(errors), ["BAD"])
@@ -310,35 +331,41 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(connection.commits, 1)
 
 
-class ForecastButtonTests(unittest.TestCase):
-    """The end of "Forecast Portfolio" saves the base forecasts and never interrupts the page."""
+    def test_web_and_worker_publish_identical_values_and_end_labels(self):
+        connection = FakeConnection(stored_base("test_asset", base_frame()))
+        opts = dict(connection=connection, readings_getter=getter(readings()), plants=(PLANT,))
+        with mock.patch.object(desk, "base_rows", return_value=connection.base_rows):
+            snapshot = desk.publish_portfolio_snapshot(NOW, **opts)
+        self.assertEqual(connection.commits, 1)
+        self.assertEqual(snapshot.warnings, [])
+        self.assertEqual(snapshot.run_time, NOW)
+        path = CONFIG.intraday_results_path
+        self.assertEqual(snapshot.details[path]["Interval"].iloc[[0, -1]].tolist(), [42, 96])
+        self.assertEqual(snapshot.details[path].query("Interval == 49").iloc[0].Data.hour, 12)
+        desk.publish_corrections(NOW, **opts)
+        self.assertEqual(self.written[1], self.written[2])
+        for _, end, base, corrected, moved, *_ in self.written[2][1]:
+            self.assertEqual(snapshot.energy[path].loc[end] * 4, corrected if moved else base)
 
-    def test_the_page_is_told_how_many_plants_were_published_and_which_were_not(self):
-        with mock.patch.object(desk, "publish_base", return_value=({"ASTRO": 96, "HNG": 96}, {"ELNET": "unreadable"})):
-            caption, warnings = desk.publish_base_report()
-        self.assertIn("2 plants", caption)
-        self.assertEqual(len(warnings), 1)
-        self.assertIn("ELNET", warnings[0])
+    def test_a_database_failure_discards_uncommitted_corrections_and_hides_details(self):
+        connection = FakeConnection(stored_base("test_asset", base_frame()))
+        connection.commit = mock.Mock(side_effect=RuntimeError("secret database address"))
+        with mock.patch.object(desk, "base_rows", return_value=connection.base_rows):
+            snapshot = desk.publish_portfolio_snapshot(
+                NOW, connection=connection, readings_getter=getter(readings()), plants=(PLANT,))
+        self.assertEqual(snapshot.energy, {})
+        self.assertEqual(snapshot.details, {})
+        self.assertIn("RuntimeError", snapshot.warnings[0])
+        self.assertNotIn("secret", snapshot.warnings[0])
 
-    def test_a_database_failure_is_a_warning_that_names_no_detail(self):
-        with mock.patch.object(desk, "publish_base", side_effect=RuntimeError("secret database address")):
-            caption, warnings = desk.publish_base_report()
-        self.assertIsNone(caption)
-        self.assertIn("RuntimeError", warnings[0])
-        self.assertNotIn("secret", warnings[0])
-
-    def test_the_forecast_page_shows_the_report(self):
-        try:
-            import balancing
-        except Exception as exc:                 # the page needs the app's packages and keys
-            self.skipTest(f"balancing cannot be imported here ({type(exc).__name__})")
-        with (
-            mock.patch.object(desk, "publish_base_report", return_value=("published for 2 plants", ["not for ELNET"])),
-            mock.patch.object(balancing, "st") as st,
-        ):
-            balancing._publish_desk_base()
-        st.caption.assert_called_once_with("published for 2 plants")
-        st.warning.assert_called_once_with("not for ELNET")
+    def test_web_warns_about_missing_plants_and_preserves_the_others(self):
+        connection = FakeConnection(stored_base("test_asset", base_frame()))
+        with mock.patch.object(desk, "base_rows", side_effect=[connection.base_rows, [], []]):
+            snapshot = desk.publish_portfolio_snapshot(
+                NOW, connection=connection, readings_getter=getter(readings()), plants=self.plants)
+        self.assertEqual(len(snapshot.energy), 1)
+        self.assertIn("ABSENT", snapshot.warnings[0])
+        self.assertIn("OTHER", snapshot.warnings[0])
 
 
 class PublisherLoopTests(unittest.TestCase):
