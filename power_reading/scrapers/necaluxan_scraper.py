@@ -6,6 +6,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 from playwright.sync_api import (
@@ -334,11 +335,29 @@ class NecaluxanScraper:
         page.wait_for_url(re.compile(r"/cockpit/"))
 
     def _open_power_control(self, page) -> None:
-        tab = page.locator("a[title='Power control'][href*='/ppc/']")
-        tab.wait_for(state="visible")
+        # VCOM's new navigation has no title attribute; the route is unchanged.
+        tab = page.locator("a[href*='/ppc/']:visible")
+        try:
+            tab.first.wait_for(state="visible")
+        except PlaywrightTimeoutError as exc:
+            raise NecaluxanReadOnlyError(
+                "VCOM did not show the Power control navigation link."
+            ) from exc
         if tab.count() != 1:
             raise NecaluxanReadOnlyError(
                 f"Expected one Power control navigation tab, found {tab.count()}."
+            )
+        current = urlsplit(page.url)
+        destination = urlsplit(urljoin(page.url, tab.get_attribute("href") or ""))
+        system = re.search(r"/systemId/(\d+)(?:/|$)", current.path)
+        if (
+            system is None
+            or destination.scheme != "https"
+            or destination.netloc != current.netloc
+            or destination.path.rstrip("/") != f"/vcom/ppc/index/index/systemId/{system.group(1)}"
+        ):
+            raise NecaluxanReadOnlyError(
+                "The Power control link does not match the selected VCOM plant."
             )
         tab.click()
         page.wait_for_url(re.compile(r"/ppc/"))
