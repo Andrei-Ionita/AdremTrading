@@ -39,7 +39,7 @@ class IntradayRefreshTests(unittest.TestCase):
         self.assertNotIn('motif', available)
         self.assertNotIn('motif', results)
         self.assertEqual(errors, {})
-        self.assertEqual(sum(available.values()), 14)
+        self.assertEqual(sum(available.values()), 15)
         self.assertNotIn('motif', [call.args[0].asset_key for call in run.call_args_list])
 
     def test_renewable_workbook_uses_only_active_delivery_dates(self):
@@ -202,6 +202,7 @@ class IntradayRefreshTests(unittest.TestCase):
                 "start_fotovoltaice",
                 "anasun",
                 "renewable_energy_holding",
+                "natural_energy_prod",
             },
         )
         self.assertEqual(errors, {})
@@ -254,6 +255,7 @@ class IntradayRefreshTests(unittest.TestCase):
                 ("hng",),
                 ("necaluxan",),
                 ("ulmeni",),
+                ("natural_energy_prod",),
             ],
         )
 

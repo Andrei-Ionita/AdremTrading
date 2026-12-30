@@ -102,6 +102,7 @@ _ASSETS = {
         "https://web3.isolarcloud.eu/#/login",
         "AnaSun Ulmi",
     ),
+    "natural_energy_prod": AssetSpec("sunlog", "NATURAL_ENERGY_PROD", "https://sunlog.io/", "PV Uzuno"),
 }
 
 _INTERVAL_CACHE: dict[tuple[str, str, str], tuple[float, float]] = {}
@@ -246,6 +247,14 @@ def _build_scraper(spec: AssetSpec, *, headless: bool):
     username, password = _credentials(spec)
     url = _url(spec)
     plant_name = _env(f"{spec.env_prefix}_PLANT_NAME") or spec.default_plant_name
+    if spec.asset_type == "sunlog":
+        from .scrapers.sunlog_scraper import SunlogScraper
+
+        return SunlogScraper(
+            target_url=url, username=username, password=password, plant_name=plant_name,
+            plant_id=_env("NATURAL_ENERGY_PROD_PLANT_ID") or "45", headless=headless,
+        )
+
     if spec.asset_type in {
         "anto",
         "incuba_adc",

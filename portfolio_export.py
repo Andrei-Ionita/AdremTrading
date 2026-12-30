@@ -43,9 +43,11 @@ ASSET_FILES = (
     ("AnaSun", "AnaSun", "AnaSun", "Ulmi"),
     ("GCSP", "GCSP", "GCSP", "Nusfalau"),
     ("Start_Fotovoltaice", "Start Fotovoltaice", "Start_Fotovoltaice", "Borcea"),
+    ("Natural_Energy_Prod", "Natural_Energy_Prod", "Natural_Energy_Prod", "Mihai_Bravu"),
 )
 
 CORRECTIONS = {
+    "natural_energy_prod": ("Natural_Energy_Prod", intraday.NATURAL_ENERGY_PROD_INTRADAY_CONFIG.intraday_results_path),
     "astro": ("Astro", intraday.ASTRO_INTRADAY_CONFIG.intraday_results_path),
     "imperial": ("Imperial", intraday.IMPERIAL_INTRADAY_CONFIG.intraday_results_path),
     "mm_mv": ("MM_MV", intraday.MM_MV_INTRADAY_CONFIG.intraday_results_path),
@@ -215,7 +217,7 @@ def build_quarter_hourly_portfolio(enabled_corrections, *, snapshot=None):
         result.insert(result.columns.get_loc("Prediction_Anto") + 1, column, values)
 
     # Preserve the established order of derived/new assets before Lookup.
-    for suffix in ("Incuba", "Start_Fotovoltaice", "AnaSun", "GCSP"):
+    for suffix in ("Incuba", "Start_Fotovoltaice", "AnaSun", "GCSP", "Natural_Energy_Prod"):
         column = f"Prediction_{suffix}"
         result[column] = result.pop(column)
     return _label_portfolio(result, targets, 15)

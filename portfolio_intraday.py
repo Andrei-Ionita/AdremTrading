@@ -171,6 +171,14 @@ HORECO_INTRADAY_CONFIG = PortfolioIntradayConfig(
     intraday_results_path=APP_ROOT / "Horeco" / "Results_Production_Horeco_DAM_Corrected_Intraday_15min.xlsx",
     max_interval_energy_mwh=2.275 / 4,
 )
+NATURAL_ENERGY_PROD_INTRADAY_CONFIG = PortfolioIntradayConfig(
+    asset_key="natural_energy_prod",
+    display_name="Natural Energy Prod",
+    dam_results_path=APP_ROOT / "Natural_Energy_Prod" / "Results_Production_Natural_Energy_Prod_xgb_15min.xlsx",
+    weather_path=APP_ROOT / "Natural_Energy_Prod" / "Solcast" / "Mihai_Bravu_15min.csv",
+    intraday_results_path=(APP_ROOT / "Natural_Energy_Prod"
+                          / "Results_Production_Natural_Energy_Prod_DAM_Corrected_Intraday_15min.xlsx"),
+)
 HNG_INTRADAY_CONFIG = PortfolioIntradayConfig(
     asset_key="hng",
     display_name="HNG",

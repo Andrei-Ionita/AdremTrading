@@ -29,6 +29,7 @@ from ml import uploading_onedrive_file, upload_file_with_retries, check_file_syn
 from ml import fetching_MM_MV_data_15min, predicting_exporting_MM_MV_15min, fetching_Rosiori_data_15min, predicting_exporting_Rosiori_15min, fetching_Necaluxan_data_15min, predicting_exporting_Necaluxan_15min, fetching_Adrem_data_15min, predicting_exporting_Adrem_15min, fetching_Anto_data_15min, fetching_Ferma_data_15min, predicting_exporting_Ferma_15min, fetching_HNG_data_15min, predicting_exporting_HNG_15min
 from ml import fetching_AnaSun_data_15min, predicting_exporting_AnaSun_15min, fetching_GCSP_data_15min, predicting_exporting_GCSP_15min
 from ml import fetching_Start_Fotovoltaice_data_15min, predicting_exporting_Start_Fotovoltaice_15min
+from ml import fetching_Natural_Energy_Prod_data_15min, predicting_exporting_Natural_Energy_Prod_15min
 from database import render_indisponibility_db_Kahraman, render_indisponibility_db_Astro, render_indisponibility_db_Imperial, render_indisponibility_db_SunEnergy, render_indisponibility_db_SolarEnergy, render_indisponibility_db_Elnet, render_indisponibility_db_Horeco, render_indisponibility_db_3D_Steel, render_indisponibility_db_Dragosel, render_indisponibility_db_GESS, render_indisponibility_db_NRG, render_indisponibility_db_Sun_Grow_Lucia, render_indisponibility_db_Photovoltaic_Energy_Project, render_indisponibility_db_MM_MV, render_indisponibility_db_Rosiori, render_indisponibility_db_Necaluxan, render_indisponibility_db_Adrem, render_indisponibility_db_Anto, render_indisponibility_db_Ferma, render_indisponibility_db_HNG
 from data_fetching.entsoe_newapi_data import fetch_process_wind_notified, fetch_process_wind_actual_production, fetch_process_solar_notified, fetch_process_solar_actual_production
 from data_fetching.entsoe_newapi_data import fetch_consumption_forecast, fetch_actual_consumption, render_test_entsoe_newapi_functions
@@ -60,6 +61,7 @@ from portfolio_intraday import (
 	IMPERIAL_INTRADAY_CONFIG,
 	MM_MV_INTRADAY_CONFIG,
 	NECALUXAN_INTRADAY_CONFIG,
+	NATURAL_ENERGY_PROD_INTRADAY_CONFIG,
 	START_FOTOVOLTAICE_INTRADAY_CONFIG,
 	ULMENI_INTRADAY_CONFIG,
 	PortfolioIntradayError,
@@ -524,6 +526,7 @@ def refresh_intraday_corrections(refreshers=None, *, saved_references=None):
 			("start_fotovoltaice", "Start Fotovoltaice", partial(run_portfolio_intraday_forecast, START_FOTOVOLTAICE_INTRADAY_CONFIG), PortfolioIntradayError),
 			("anasun", "AnaSun", partial(run_portfolio_intraday_forecast, ANASUN_INTRADAY_CONFIG), PortfolioIntradayError),
 			("renewable_energy_holding", "Renewable Energy Holding", partial(run_portfolio_intraday_forecast, RENEWABLE_ENERGY_HOLDING_INTRADAY_CONFIG), PortfolioIntradayError),
+			("natural_energy_prod", "Natural Energy Prod", partial(run_portfolio_intraday_forecast, NATURAL_ENERGY_PROD_INTRADAY_CONFIG), PortfolioIntradayError),
 		)
 	available = {key: False for key, _, _, _ in refreshers}
 	results = {}
@@ -550,6 +553,7 @@ def refresh_intraday_corrections(refreshers=None, *, saved_references=None):
 			("hng",),
 			("necaluxan",),
 			("ulmeni",),
+			("natural_energy_prod",),
 		)
 		groups = tuple(tuple(by_key[key] for key in keys if key in by_key) for keys in group_keys)
 		with ThreadPoolExecutor(max_workers=3) as executor:
@@ -1028,6 +1032,10 @@ def render_balancing_market_intraday_page():
 			# Forecasting GCSP
 			fetching_GCSP_data_15min()
 			_show_site_forecast(predicting_exporting_GCSP_15min(1, 24, 0))
+
+			# Forecasting Natural Energy Prod with its own model.
+			fetching_Natural_Energy_Prod_data_15min()
+			_show_site_forecast(predicting_exporting_Natural_Energy_Prod_15min(1, 24, 0))
 
 			_export_portfolio(show_sites=True)
 

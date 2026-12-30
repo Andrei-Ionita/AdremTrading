@@ -2195,6 +2195,46 @@ def fetching_Start_Fotovoltaice_data_15min(
 	path.write_bytes(response.content)
 	return data
 
+def fetching_Natural_Energy_Prod_data_15min(
+	output_path="./Natural_Energy_Prod/Solcast/Mihai_Bravu_15min.csv",
+	*, latitude=None, longitude=None,
+):
+	from pathlib import Path
+	from forecast_time import solcast_times
+	latitude = latitude if latitude is not None else os.getenv("NATURAL_ENERGY_PROD_LATITUDE", "44.138603")
+	longitude = longitude if longitude is not None else os.getenv("NATURAL_ENERGY_PROD_LONGITUDE", "26.056784")
+	try:
+		latitude, longitude = float(latitude), float(longitude)
+	except (TypeError, ValueError) as exc:
+		raise ValueError("Set NATURAL_ENERGY_PROD_LATITUDE and NATURAL_ENERGY_PROD_LONGITUDE for Solcast.") from exc
+	if not (np.isfinite(latitude) and np.isfinite(longitude) and -90 <= latitude <= 90 and -180 <= longitude <= 180):
+		raise ValueError("Natural Energy Prod Solcast coordinates are invalid.")
+	try:
+		response = requests.get(
+			"https://api.solcast.com.au/data/forecast/radiation_and_weather",
+			params={"latitude": latitude, "longitude": longitude, "hours": 168,
+				"output_parameters": "air_temp,ghi,azimuth,cloud_opacity,dewpoint_temp,relative_humidity,zenith",
+				"period": "PT15M", "format": "csv", "time_zone": 0, "api_key": solcast_api_key},
+			timeout=60,
+		)
+	except requests.RequestException:
+		raise RuntimeError("Natural Energy Prod weather request failed; check Solcast connectivity.") from None
+	if response.status_code != 200:
+		raise RuntimeError(f"Natural Energy Prod weather fetch failed with HTTP {response.status_code}.")
+	data = pd.read_csv(BytesIO(response.content))
+	required = {"period_end", "air_temp", "cloud_opacity", "ghi"}
+	if data.empty or not required.issubset(data.columns):
+		raise ValueError("Natural Energy Prod weather response is empty or missing required columns.")
+	stamps = pd.DatetimeIndex(solcast_times(data["period_end"]))
+	if not stamps.tz_convert("UTC").equals(stamps.tz_convert("UTC").floor("15min")):
+		raise ValueError("Natural Energy Prod weather timestamps must be 15-minute boundaries.")
+	if not np.isfinite(data[["air_temp", "cloud_opacity", "ghi"]].to_numpy(dtype=float)).all():
+		raise ValueError("Natural Energy Prod weather contains NaN or infinite values.")
+	path = Path(output_path)
+	path.parent.mkdir(parents=True, exist_ok=True)
+	path.write_bytes(response.content)
+	return data
+
 def fetching_GCSP_data_15min(output_path="./GCSP/Solcast/Nusfalau_15min.csv"):
 	lat = 47.199625
 	lon = 22.709948
@@ -5352,6 +5392,52 @@ def predicting_exporting_Start_Fotovoltaice_15min(
 	if not np.isfinite(limitation_percentage) or not 0 <= limitation_percentage <= 100:
 		raise ValueError("Start Fotovoltaice limitation must be between 0 and 100 percent.")
 	predictions = np.clip(predictions, 0, START_FOTOVOLTAICE_INTRADAY_CONFIG.max_interval_energy_mwh)
+	predictions[df["is_dark"].to_numpy(dtype=bool)] = 0
+	limited = df["Interval"].between(interval_from * 4, interval_to * 4)
+	predictions[limited] *= 1 - limitation_percentage / 100
+	result = df[["Data", "Interval"]].copy()
+	result["Prediction"] = np.round(predictions, 3)
+	label_site_forecast(result, stamps)
+	Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+	result.to_excel(output_path, index=False, sheet_name="Production_Predictions")
+	return result
+
+def predicting_exporting_Natural_Energy_Prod_15min(
+	interval_from,
+	interval_to,
+	limitation_percentage,
+	weather_path="./Natural_Energy_Prod/Solcast/Mihai_Bravu_15min.csv",
+	model_path="./Natural_Energy_Prod/rs_xgb_nat_energy_prod_prod_15min_1126.pkl",
+	output_path="./Natural_Energy_Prod/Results_Production_Natural_Energy_Prod_xgb_15min.xlsx",
+):
+	from pathlib import Path
+	from forecast_time import solcast_times
+	df = pd.read_csv(weather_path)
+	required = {"period_end", "air_temp", "cloud_opacity", "ghi"}
+	missing = sorted(required - set(df.columns))
+	if missing or df.empty:
+		raise ValueError("Natural Energy Prod weather is empty or missing columns: " + ", ".join(missing))
+	stamps = pd.DatetimeIndex(solcast_times(df["period_end"]))
+	if not stamps.tz_convert("UTC").equals(stamps.tz_convert("UTC").floor("15min")):
+		raise ValueError("Natural Energy Prod weather timestamps must be 15-minute boundaries.")
+	df["Data"] = stamps.tz_localize(None)
+	# Preserve the trained wall-clock features; label delivery ends after inference.
+	df["Interval"] = df.Data.dt.hour * 4 + df.Data.dt.minute // 15 + 1
+	df.rename(columns={"ghi": "Radiatie", "air_temp": "Temperatura", "cloud_opacity": "Nori"}, inplace=True)
+	df["Month"] = df.Data.dt.month
+	df["is_dark"] = (df["Radiatie"] <= 0).astype(int)
+	features = df[["Interval", "Temperatura", "Nori", "Radiatie", "Month", "is_dark"]].to_numpy(dtype=float)
+	if not np.isfinite(features).all():
+		raise ValueError("Natural Energy Prod forecast features contain NaN or infinite values.")
+	if not np.isfinite(limitation_percentage) or not 0 <= limitation_percentage <= 100:
+		raise ValueError("Natural Energy Prod limitation must be between 0 and 100 percent.")
+	model = joblib.load(model_path)
+	if int(model.n_features_in_) != features.shape[1]:
+		raise ValueError("Natural Energy Prod model must have six input features.")
+	predictions = np.asarray(model.predict(features), dtype=float)
+	if predictions.shape != (len(df),) or not np.isfinite(predictions).all():
+		raise ValueError("Natural Energy Prod model returned invalid predictions.")
+	predictions = np.maximum(predictions, 0)
 	predictions[df["is_dark"].to_numpy(dtype=bool)] = 0
 	limited = df["Interval"].between(interval_from * 4, interval_to * 4)
 	predictions[limited] *= 1 - limitation_percentage / 100

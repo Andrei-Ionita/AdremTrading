@@ -81,6 +81,7 @@ class DashboardControlsTests(unittest.TestCase):
             'Horeco', 'Dragosel', 'GESS', 'NRG', 'Sun_Grow_Lucia',
             'Photovoltaic_Energy_Project', 'MM_MV', 'Rosiori', 'Necaluxan',
             'Adrem', 'Anto', 'Ferma', 'HNG', 'AnaSun', 'Start_Fotovoltaice', 'GCSP',
+            'Natural_Energy_Prod',
         )
         self.assertEqual(app.session_state['predictions'],
                          [f'predicting_exporting_{asset}_15min' for asset in expected_assets])

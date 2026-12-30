@@ -125,7 +125,7 @@ class PortfolioExportTests(unittest.TestCase):
 
     def test_all_14_active_corrections_reach_both_excel_downloads(self):
         self.set_horizon(pd.date_range('2026-10-05 12:30', '2026-10-06 14:15', freq='15min'))
-        self.assertEqual(len(CORRECTIONS), 14)
+        self.assertEqual(len(CORRECTIONS), 15)
         self.assertNotIn('motif', CORRECTIONS)
         corrected_times = self.times[(self.times >= '2026-10-05 13:00') & (self.times <= '2026-10-06')]
         for i, (_, path) in enumerate(CORRECTIONS.values()):
@@ -224,7 +224,26 @@ class PortfolioExportTests(unittest.TestCase):
         self.assertNotIn('Prediction_Motif', result)
         self.assertNotIn('Prediction_Motif', aggregate_hourly_portfolio(result))
         self.assertNotIn('Prediction_Renewable_Energy_Holding', result)
-        self.assertEqual(len(result.filter(like='Prediction_').columns), 23)
+        self.assertEqual(len(result.filter(like='Prediction_').columns), 24)
+
+    def test_natural_energy_prod_is_exported_once_and_summed_hourly(self):
+        self.set_horizon(pd.date_range('2026-12-30 10:15', periods=8, freq='15min'))
+        path = str(Path('Natural_Energy_Prod/Results_Production_Natural_Energy_Prod_xgb_15min.xlsx').resolve())
+        self.frames[path] = forecast(self.times, np.arange(1, 9) * 0.01).iloc[::-1]
+        quarters = self.build()
+        column = 'Prediction_Natural_Energy_Prod'
+        self.assertEqual(list(quarters).count(column), 1)
+        np.testing.assert_allclose(quarters[column], np.arange(1, 9) * 0.01)
+        hours = aggregate_hourly_portfolio(quarters)
+        np.testing.assert_allclose(hours[column], [.1, .26])
+        for frame in (quarters, hours):
+            buffer = io.BytesIO()
+            write_portfolio_excel(frame, buffer)
+            buffer.seek(0)
+            saved = pd.read_excel(buffer)
+            np.testing.assert_allclose(saved[column], frame[column])
+            self.assertNotIn('Data_UTC', saved)
+            self.assertTrue(pd.to_datetime(saved.Data).dt.hour.eq(0).all())
 
     def test_stale_motif_forecasts_do_not_affect_portfolio(self):
         path = str(Path('Motif/Results_Production_Motif_xgb_15min.xlsx').resolve())
@@ -240,7 +259,7 @@ class PortfolioExportTests(unittest.TestCase):
         result = self.build({'motif': True})
         column = 'Prediction_Renewable_Energy_Holding'
         self.assertNotIn('Prediction_Motif', result)
-        self.assertEqual(len(result.filter(like='Prediction_').columns), 24)
+        self.assertEqual(len(result.filter(like='Prediction_').columns), 25)
         np.testing.assert_allclose(result[column], np.arange(8) * 0.05 * (2.37 / 2.7))
         hourly = aggregate_hourly_portfolio(result)
         np.testing.assert_allclose(hourly[column], [0.3 * (2.37 / 2.7), 1.1 * (2.37 / 2.7)])

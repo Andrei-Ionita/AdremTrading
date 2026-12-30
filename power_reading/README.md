@@ -24,6 +24,31 @@ profiles are written below `POWER_READING_PROFILE_DIR` (default:
 `.playwright_profiles`). SNK uses a private IP and requires Railway network access
 to that endpoint; Windows-only SCADA window capture is not available on Railway.
 
+## Natural Energy Prod / Sunlog
+
+`natural_energy_prod` reads Sunlog's plant-total `plantEssentialMetrics.activePower`
+in kW for plant ID `45`, `PV Uzuno`, then normalizes it to MW. It uses the
+measurement's UTC timestamp, not login/collection time. Inverter bars, daily
+production and power-limit setpoints are not used as live power.
+
+Configure `NATURAL_ENERGY_PROD_USERNAME` and `NATURAL_ENERGY_PROD_PASSWORD` on
+the Railway `power-reader` service. Optional plant overrides are
+`NATURAL_ENERGY_PROD_PLANT_ID` and `NATURAL_ENERGY_PROD_PLANT_NAME`; both must
+match the authenticated plant list. The URL must be `https://sunlog.io/`, not
+an expiring OIDC authorization link. Sessions remain in memory; no browser
+profile or token is persisted. Errors exclude authentication URLs and secrets.
+
+Deploy the reader and application code together, then add `natural_energy_prod`
+to the existing `POWER_READING_ASSETS` list. Staging credentials alone does not
+activate collection. Allow a complete quarter of regular samples before
+expecting a correction. Null/invalid power, measurements older than 7.5 minutes,
+and future-dated measurements fail explicitly; fresh zero measurements are valid.
+
+Corrections use Natural Energy Prod's own generated model forecast and the shared
+completed-quarter integration, reference matching, decay and export logic.
+The model's fresh weather uses coordinates `44.138603, 26.056784`. There is no
+50-percent shortfall exclusion and no invented capacity cap for this plant.
+
 ## FusionSolar Session Recovery
 
 Elnet and Horeco reuse authenticated browser state before attempting a login.

@@ -54,13 +54,14 @@ def by_end(rows):
 
 
 class PlantListTests(unittest.TestCase):
-    def test_the_fourteen_corrected_plants_carry_the_trade_workbooks_names(self):
+    def test_corrected_plants_carry_the_trade_workbooks_names(self):
         self.assertEqual(
             {plant.name: plant.config.asset_key for plant in desk.PLANTS},
             {"ASTRO": "astro", "IMPERIAL": "imperial", "MM&MV": "mm_mv", "ELNET": "elnet", "HORECO": "horeco",
              "HNG": "hng", "INCUBA": "incuba", "ANTO": "anto", "FERMA": "ferma_frumusica",
              "NECALUXAN": "necaluxan", "ULMENI": "ulmeni", "START FOTOVOLTAICE": "start_fotovoltaice",
-             "ANASUN ENERGY": "anasun", "RENEWABLE ENERGY HOLDING": "renewable_energy_holding"},
+             "ANASUN ENERGY": "anasun", "RENEWABLE ENERGY HOLDING": "renewable_energy_holding",
+             "NATURAL ENERGY PROD": "natural_energy_prod"},
         )
 
     def test_incuba_through_the_portfolio_rule_gives_what_its_own_module_gives(self):
